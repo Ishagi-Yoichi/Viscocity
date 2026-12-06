@@ -1,0 +1,22 @@
+{
+  "name": "crossline",
+  "private": true,
+  "type": "module",
+  "workspaces": ["client", "server", "shared"],
+  "scripts": {
+    "dev": "concurrently -k -n ROOM,WEB \"npm:dev:server\" \"npm:dev:client\"",
+    "dev:server": "tsx watch server/index.ts",
+    "dev:client": "vite --config client/vite.config.ts",
+    "build": "tsc --noEmit && tsc -p tsconfig.server.json && vite build --config client/vite.config.ts",
+    "start": "node dist/server/index.js",
+    "test": "tsc -p tsconfig.server.json && node tests/milestone-one.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/ws": "^8.5.0",
+    "concurrently": "^9.1.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.3.0"
+  }
+}
