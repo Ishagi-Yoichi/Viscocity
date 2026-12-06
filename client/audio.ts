@@ -1,4 +1,4 @@
-import type { Effect, Impact } from '../shared/game.js';
+import type { Effect, Impact, Weapon } from '../shared/game.js';
 
 type Loop = { gain: GainNode; sources: AudioScheduledSourceNode[]; volume: number };
 type Wave = OscillatorType | 'noise' | 'snap';
@@ -117,10 +117,20 @@ export class AudioRack {
     this.loop('surge', surge ? .042 : 0);
   }
 
-  effect(kind: Effect['kind'], local: boolean, surface?: Impact['material']) {
+  effect(kind: Effect['kind'], local: boolean, surface?: Impact['material'], weapon?: Weapon) {
     const volume = local ? 1 : .36;
     switch (kind) {
       case 'shot':
+        if (weapon === 'sniper') {
+          this.play(6900, 480, .21, .88 * volume, 'noise');
+          this.play(112, 32, .19, .65 * volume, 'triangle');
+          this.play(5050, 1900, .085, .36 * volume, 'snap');
+          if (local) {
+            this.play(2850, 750, .075, .26, 'snap', .21);
+            this.play(4350, 1340, .09, .37, 'snap', .39);
+          }
+          break;
+        }
         this.play(4750, 630, .12, .58 * volume, 'noise');
         this.play(5800, 2600, .028, .25 * volume, 'snap');
         this.play(150, 44, .092, .37 * volume, 'triangle');

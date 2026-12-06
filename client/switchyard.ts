@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { blocks, DEPTH, WIDTH, type Block } from '../shared/game.js';
+import type { Block } from '../shared/game.js';
+import { blocks, DEPTH, MAX_Y, MIN_X, MIN_Y, railMembers, terrain, tunnelLamps, WIDTH } from '../shared/switchyard.js';
 import { shadowTexture } from './model-parts.js';
 
 const unit = new T.BoxGeometry(1, 1, 1);
@@ -113,10 +114,30 @@ function instances(scene: T.Scene, material: T.Material, parts: Part[], casts = 
 }
 
 function part(block: Block, tint?: string): Part {
-  return { x: block.x + block.w / 2, y: block.y + block.d / 2, h: block.h + block.height / 2, w: block.w, d: block.d, height: block.height, tint };
+  return { x: block.x + block.w / 2, y: block.y + block.d / 2, h: block.h + block.height / 2, w: block.w, d: block.d, height: block.height, tint: tint ?? block.tint };
 }
 
-function sign(scene: T.Scene, title: string, subtitle: string, x: number, y: number, h: number, angle: number, width: number, cargo = false) {
+function tiledConcrete(scene: T.Scene, material: T.Material, pieces: Part[]) {
+  const geometry = pieces.map(piece => {
+    const box = new T.BoxGeometry(piece.w, piece.height, piece.d).translate(piece.x, piece.h, piece.y);
+    const uv = box.getAttribute('uv');
+    const point = box.getAttribute('position');
+    const normal = box.getAttribute('normal');
+    for (let i = 0; i < uv.count; i++) {
+      const vertical = Math.abs(normal.getY(i)) < .5;
+      const u = Math.abs(normal.getX(i)) > .5 ? point.getZ(i) : point.getX(i);
+      const v = vertical ? point.getY(i) : -point.getZ(i);
+      uv.setXY(i, u / 2.65, v / 2.65);
+    }
+    return box;
+  });
+  const mesh = new T.Mesh(mergeGeometries(geometry)!, material);
+  mesh.castShadow = mesh.receiveShadow = true;
+  scene.add(mesh);
+  for (const piece of geometry) piece.dispose();
+}
+
+function sign(scene: T.Scene, title: string, subtitle: string, x: number, y: number, h: number, angle: number, width: number, cargo = false, accent = '#e3bd66') {
   const plate = document.createElement('canvas');
   plate.width = 512;
   plate.height = 128;
@@ -124,7 +145,7 @@ function sign(scene: T.Scene, title: string, subtitle: string, x: number, y: num
   if (!cargo) {
     ctx.fillStyle = '#20292d'; ctx.fillRect(0, 0, 512, 128);
     ctx.strokeStyle = '#b6a57f'; ctx.strokeRect(4, 4, 504, 120);
-    ctx.fillStyle = '#e3bd66'; ctx.fillRect(8, 8, 9, 112);
+    ctx.fillStyle = accent; ctx.fillRect(8, 8, 9, 112);
   }
   ctx.fillStyle = cargo ? '#f1e4c5dc' : '#e8e4ce';
   ctx.font = '900 60px system-ui'; ctx.fillText(title, 31, 66, 455);
@@ -139,16 +160,27 @@ function sign(scene: T.Scene, title: string, subtitle: string, x: number, y: num
 
 export function buildMap(scene: T.Scene) {
   const floor = texture('floor');
-  floor.repeat.set(20, 14);
   const concrete = texture('concrete');
   const metal = texture('metal');
   const wood = texture('wood');
-  const floorMesh = new T.Mesh(new T.PlaneGeometry(WIDTH, DEPTH),
-    new T.MeshStandardMaterial({ map: floor, bumpMap: floor, bumpScale: .045, roughness: .94 }));
-  floorMesh.rotation.x = -Math.PI / 2;
-  floorMesh.position.set(WIDTH / 2, -.012, DEPTH / 2);
-  floorMesh.receiveShadow = true;
-  scene.add(floorMesh);
+  const pavement = new T.MeshStandardMaterial({ map: floor, bumpMap: floor, bumpScale: .045, roughness: .94 });
+  const slab = new T.MeshStandardMaterial({ map: concrete, bumpMap: concrete, bumpScale: .024, roughness: .96, color: '#aeaaa0' });
+  const slabs = terrain.map(b => ({ ...part(b), h: b.h + b.height / 2 - .004, height: b.height - .008 }));
+  tiledConcrete(scene, slab, slabs);
+  const paving: T.BufferGeometry[] = [];
+  for (const b of terrain) {
+    const geometry = new T.PlaneGeometry(b.w, b.d).rotateX(-Math.PI / 2).translate(b.x + b.w / 2, 0, b.y + b.d / 2);
+    const uv = geometry.getAttribute('uv');
+    const position = geometry.getAttribute('position');
+    for (let i = 0; i < uv.count; i++) {
+      uv.setXY(i, position.getX(i) / 2.9, -position.getZ(i) / 2.9);
+    }
+    paving.push(geometry);
+  }
+  const pavementMesh = new T.Mesh(mergeGeometries(paving)!, pavement);
+  pavementMesh.receiveShadow = true;
+  scene.add(pavementMesh);
+  for (const tile of paving) tile.dispose();
 
   const frame: Part[] = [];
   const roof: Part[] = [];
@@ -163,6 +195,8 @@ export function buildMap(scene: T.Scene) {
   const strips: Part[] = [];
   const energyLamps: Part[] = [];
   const lamps: Part[] = [];
+  const tunnelFixtures: Part[] = [];
+  const lanePaint: Part[] = [];
   const shadow: Part[] = [];
   const materials = {
     concrete: new T.MeshStandardMaterial({ map: concrete, bumpMap: concrete, bumpScale: .045, roughness: .95 }),
@@ -172,17 +206,20 @@ export function buildMap(scene: T.Scene) {
     energy: new T.MeshBasicMaterial({ color: '#43dfe9', transparent: true, opacity: .20, depthWrite: false }),
     walk: matte('#64656a'),
   };
+  const tunnelShell = (box: Block) => box.material === 'concrete' && box.h < 0 && box.w > 30;
+  tiledConcrete(scene, slab, blocks.filter(box => !box.surface && tunnelShell(box)).map(box => part(box)));
   let container = 0;
   for (const [style, material] of Object.entries(materials)) {
-    instances(scene, material, blocks.filter(item => item.material === style).map(item =>
+    instances(scene, material, blocks.filter(item => item.material === style && !item.surface && !tunnelShell(item)).map(item =>
       part(item, style === 'cargo' ? palette[container++ % palette.length] : undefined)), style !== 'energy');
   }
   container = 0;
   for (const b of blocks) {
+    if (b.surface) continue;
     const p = part(b);
     if (b.material === 'rail') {
-      amber.push({ ...p, h: b.h + b.height, height: .09 });
-      for (let x = b.x; x <= b.x + b.w; x += 1.6) frame.push({ ...p, x, w: .09, d: .12 });
+      frame.push(...railMembers(b).map(member => part(member)));
+      amber.push({ ...p, h: b.h + b.height, height: .025 });
     }
     if (b.material === 'energy') {
       const alongX = b.w > b.d;
@@ -196,9 +233,9 @@ export function buildMap(scene: T.Scene) {
       const tint = palette[container++ % palette.length];
       for (const x of [b.x + .065, b.x + b.w - .065]) for (const y of [b.y + .065, b.y + b.d - .065]) {
         ribs.push({ ...p, x, y, w: .15, d: .15, tint });
-        for (const h of [.10, b.height - .1]) trim.push({ ...p, x, y, h, height: .21, w: .24, d: .24 });
+        for (const h of [.10, b.height - .1]) trim.push({ ...p, x, y, h: b.h + h, height: .21, w: .24, d: .24 });
       }
-      for (const h of [.12, b.height - .12]) ribs.push({ ...p, h, height: .15, w: p.w + .055, d: p.d + .055, tint });
+      for (const h of [.12, b.height - .12]) ribs.push({ ...p, h: b.h + h, height: .15, w: p.w + .055, d: p.d + .055, tint });
       const alongX = b.w > b.d;
       const length = alongX ? b.w : b.d;
       const start = alongX ? b.x : b.y;
@@ -213,14 +250,14 @@ export function buildMap(scene: T.Scene) {
         const at = across + span * offset;
         const rod = { ...p, x: alongX ? end : at, y: alongX ? at : end, w: .047, d: .047, height: b.height - .44, tint: '#77776d' };
         trim.push(rod);
-        for (const h of [.38, 1.04, b.height - .37]) trim.push({ ...rod, h, w: .087, d: .087, height: .061 });
+        for (const h of [.38, 1.04, b.height - .37]) trim.push({ ...rod, h: b.h + h, w: .087, d: .087, height: .061 });
       }
       const code = `CX ${String(container + 10).padStart(2, '0')}`;
-      if (alongX) sign(scene, code, 'SWITCHYARD FREIGHT', b.x + 1.1, b.y + b.d + .065, b.height - .57, 0, 1.55, true);
-      else sign(scene, code, 'SWITCHYARD FREIGHT', b.x - .065, b.y + 1.1, b.height - .57, -Math.PI / 2, 1.55, true);
+      if (b.h === 0 && alongX) sign(scene, code, 'SWITCHYARD FREIGHT', b.x + 1.1, b.y + b.d + .065, b.height - .57, 0, 1.55, true);
+      else if (b.h === 0) sign(scene, code, 'SWITCHYARD FREIGHT', b.x - .065, b.y + 1.1, b.height - .57, -Math.PI / 2, 1.55, true);
     }
     if (b.material === 'crate') {
-      for (const h of [.09, b.height - .08]) crateBands.push({ ...p, h, height: .12, w: p.w + .042, d: p.d + .042 });
+      for (const h of [.09, b.height - .08]) crateBands.push({ ...p, h: b.h + h, height: .12, w: p.w + .042, d: p.d + .042 });
       for (const x of [b.x + .08, b.x + b.w - .08]) for (const y of [b.y + .08, b.y + b.d - .08]) {
         crateBands.push({ ...p, x, y, w: .17, d: .17 });
       }
@@ -228,10 +265,10 @@ export function buildMap(scene: T.Scene) {
         crateBands.push({ ...p, y, d: .038, w: Math.hypot(b.w - .35, b.height - .22), height: .105,
           roll: Math.atan2(b.height - .22, b.w - .35) * (y < p.y ? -1 : 1) });
         for (const x of [b.x + .09, b.x + b.w - .09]) for (const h of [.14, b.height - .16]) {
-          studs.push({ ...p, x, y: y + Math.sign(y - p.y) * .032, h, w: .034, d: .025, height: .034 });
+          studs.push({ ...p, x, y: y + Math.sign(y - p.y) * .032, h: b.h + h, w: .034, d: .025, height: .034 });
         }
       }
-      sign(scene, 'FRAGILE', 'TRANSFER STOCK', p.x, b.y + b.d + .045, b.height * .65, 0, .68);
+      if (b.h === 0 && p.x > 15 && p.x < 41) sign(scene, 'FRAGILE', 'TRANSFER STOCK', p.x, b.y + b.d + .045, b.height * .65, 0, .68);
     }
     if (b.material === 'concrete' && b.height > 4) {
       trim.push({ ...p, h: b.height - .08, height: .13 });
@@ -256,9 +293,7 @@ export function buildMap(scene: T.Scene) {
     for (let x = 15.1; x < 41.3; x += 1.24) frame.push({ x, y, h: 6.29, w: .088, d: .13, height: 1.49 });
     for (let x = 15.72; x < 41.2; x += 1.24) glass.push({ x, y, h: 6.23, w: 1.15, d: .025, height: 1.16 });
   }
-  roof.push({ x: 27.5, y: 14.24, h: 4.89, w: 7, d: .44, height: 1.23 },
-    { x: 27.5, y: 29.22, h: 4.87, w: 13, d: .42, height: 1.29 },
-    { x: 15.29, y: 23.5, h: 4.92, w: .50, d: 6.2, height: 1.19 },
+  roof.push({ x: 15.29, y: 23.5, h: 4.92, w: .50, d: 6.2, height: 1.19 },
     { x: 40.68, y: 23.4, h: 4.92, w: .50, d: 7.5, height: 1.19 });
   for (const x of [15.2, 21.6, 28, 34.4, 40.8]) {
     frame.push({ x, y: 21.7, h: 6.73, w: .20, d: 15.4, height: .24 });
@@ -286,10 +321,39 @@ export function buildMap(scene: T.Scene) {
     }
   }
   for (let i = 0; i < 25; i++) {
-    const x = (i * 13.7) % 64 - 3;
+    const x = MIN_X + (i * 13.7) % WIDTH;
     const height = 2 + (i * 3.6) % 5;
-    frame.push({ x, y: i % 2 ? -7 : 46, h: height / 2, w: 3.8, d: 4, height });
+    frame.push({ x, y: i % 2 ? MIN_Y - 6 : MAX_Y + 6, h: height / 2, w: 3.8, d: 4, height });
   }
+  for (const lamp of tunnelLamps) {
+    tunnelFixtures.push({ ...lamp, w: 1.7, d: .14, height: .065 });
+    frame.push({ ...lamp, h: lamp.h + .12, w: 1.87, d: .26, height: .18 });
+  }
+  const pipes: Part[] = [];
+  for (const y of [37.48, 37.78, 41.57]) {
+    pipes.push({ x: 29, y, h: -.68, w: .15, d: .15, height: 63, roll: Math.PI / 2 });
+    for (let x = -1; x < 61; x += 3.3) frame.push({ x, y, h: -.55, w: .13, d: .28, height: .31 });
+  }
+  for (const x of [3.6, 10.6, 17.6, 24.6, 31.6, 38.6, 45.6, 52.6, 59.6]) {
+    for (const y of [37.022, 41.978]) frame.push({ x, y, h: -1.86, w: .19, d: .052, height: 3.02 });
+    frame.push({ x, y: 39.5, h: -.43, w: .23, d: 5, height: .095 });
+  }
+  instances(scene, matte('#797069'), pipes, false, new T.CylinderGeometry(.5, .5, 1, 8));
+  for (const [x, tint] of [[-17, '#508eb8'], [75, '#bd5d48']] as const) {
+    for (const y of [4, 9, 21, 29]) lanePaint.push({ x, y, tint, h: .018, w: 3.6, d: .085, height: .014 });
+  }
+  for (let x = -8; x <= 66; x += 3.2) {
+    lanePaint.push({ x, y: -1.25, h: .017, w: 1.28, d: .1, height: .013, tint: '#789aaf' });
+    if (x > -2.6 && x < 60.6) lanePaint.push({ x, y: 39.5, h: -3.385, w: 1.18, d: .11, height: .012, tint: '#ad813e' });
+  }
+  for (const x of [-8, 66]) for (const y of [36.79, 42.19]) hazard.push({
+    x, y, h: .84, w: 3.6, d: .32, height: .065,
+  });
+  const tires: Part[] = [];
+  for (const x of [-3.87, -1.76, 59.76, 61.87]) for (const y of [33.57, 35.2]) {
+    tires.push({ x, y, h: .39, w: .76, height: .36, d: .76, roll: Math.PI / 2 });
+  }
+  instances(scene, matte('#2e2c29'), tires, false, new T.CylinderGeometry(.5, .5, 1, 12));
   instances(scene, matte('#54504b'), frame, true);
   instances(scene, materials.metal, roof, true);
   instances(scene, new T.MeshBasicMaterial({ color: '#ffe5bf', transparent: true, opacity: .34, depthWrite: false }), glass);
@@ -304,13 +368,21 @@ export function buildMap(scene: T.Scene) {
   instances(scene, new T.MeshBasicMaterial({ color: '#60efff', transparent: true, opacity: .7, depthWrite: false }), strips);
   instances(scene, new T.MeshBasicMaterial({ color: '#b7ffff' }), energyLamps);
   instances(scene, new T.MeshBasicMaterial({ color: '#fff0cc' }), lamps);
+  instances(scene, new T.MeshBasicMaterial({ color: '#ffba73' }), tunnelFixtures);
+  instances(scene, matte('#ffffff'), lanePaint);
   const fade = (value: number) => T.MathUtils.clamp((1 - Math.abs(value)) * 2.4, 0, 1);
   const shadowMap = shadowTexture((x, y) => fade(x) * fade(y));
   instances(scene, new T.MeshBasicMaterial({ map: shadowMap, transparent: true, opacity: .32, depthWrite: false }), shadow, false, floorTile);
   sign(scene, 'SWITCHYARD', '01 / CENTRAL FREIGHT EXCHANGE', 15 - .011, 18.1, 4.3, -Math.PI / 2, 5.5);
   sign(scene, 'LOADING', '02 / CARGO TRANSFER', 18.1, 29.52, 3.45, 0, 4.3);
-  sign(scene, 'SERVICE', '03 / NORTH GALLERY', 28.5, 6 - .061, 2.58, Math.PI, 4.2);
-  sign(scene, 'DOCK 04', 'EAST CONTAINERS', 58 - .011, 19.5, 4.2, -Math.PI / 2, 5.2);
+  sign(scene, 'NORTH YARD', 'OVERLOOKS / CATWALK', 28.5, 6 - .061, 2.58, Math.PI, 4.5, false, '#7ba9cf');
+  sign(scene, 'BLUE SPAWN', 'NORTH / MID / SOUTH', -13.011, 6.25, 2.8, -Math.PI / 2, 5.3, false, '#6bbbe9');
+  sign(scene, 'RED SPAWN', 'NORTH / MID / SOUTH', 71.011, 6.25, 2.8, Math.PI / 2, 5.3, false, '#e67d6f');
+  for (const x of [-7.75, 65.75]) sign(scene, 'TUNNEL ACCESS', 'MAINTENANCE / OPPOSITE FLANK', x, 36.643, .53, Math.PI, 2.1);
+  for (const x of [1.5, 28.5, 56.5]) sign(scene, 'MAINTENANCE', 'WEST STAIR / EAST STAIR', x, 41.985, -1.32, Math.PI, 3.9);
+  sign(scene, 'STORAGE', 'WAREHOUSE / LEVEL 01', 21.7, 18.829, 1.85, 0, 2.1);
+  sign(scene, 'OFFICE', 'WAREHOUSE / LEVEL 01', 36.3, 18.829, 1.85, 0, 2.1);
+  sign(scene, 'CATWALK BRIDGE', 'WAREHOUSE 2F / NORTH YARD', 27.54, 14.055, 5.16, Math.PI, 4.8, false, '#7ba9cf');
 }
 
 export class WarehouseAtmosphere {
@@ -379,20 +451,23 @@ export class WarehouseAtmosphere {
   }
 }
 
+export const skyHorizon = '#bda58a';
+
 export function buildSky(scene: T.Scene) {
-  const dome = new T.SphereGeometry(78, 24, 16);
+  const dome = new T.SphereGeometry(1500, 40, 24);
   const points = dome.getAttribute('position');
   const shades = new Float32Array(points.count * 3);
-  const horizon = color('#bda58a');
+  const horizon = color(skyHorizon);
   const zenith = color('#6b8291');
   const shade = new T.Color();
   for (let i = 0; i < points.count; i++) {
-    shade.copy(horizon).lerp(zenith, Math.min(1, Math.max(0, points.getY(i) / 53)));
+    shade.copy(horizon).lerp(zenith, Math.min(1, Math.max(0, points.getY(i) / 580)));
     shades.set([shade.r, shade.g, shade.b], i * 3);
   }
   dome.setAttribute('color', new T.BufferAttribute(shades, 3));
   const sky = new T.Mesh(dome, new T.MeshBasicMaterial({ side: T.BackSide, vertexColors: true, fog: false, depthWrite: false }));
-  sky.position.set(WIDTH / 2, 0, DEPTH / 2);
+  sky.position.set(MIN_X + WIDTH / 2, 0, MIN_Y + DEPTH / 2);
   sky.renderOrder = -1;
   scene.add(sky);
+  return sky;
 }

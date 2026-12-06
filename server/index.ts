@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { STEP, clamp, type Hero, type Input } from '../shared/game.js';
+import { ROOM_CAP } from '../shared/switchyard.js';
 import { Room } from './room.js';
 
 const port = Number(process.env.PORT ?? 3001);
@@ -67,13 +68,14 @@ function parseInput(packet: Record<string, unknown>): Input | undefined {
   return {
     x: clamp(x, -1, 1), y: clamp(y, -1, 1), seq, aim: aim % (2 * Math.PI), pitch: clamp(pitch, -1.48, 1.48),
     jump: packet.jump === true, sprint: packet.sprint === true,
-    fire: packet.fire === true, shift: packet.shift === true, ability: packet.ability === true, reload: packet.reload === true,
+    fire: packet.fire === true, ads: packet.ads === true, firePress: packet.firePress === true, shift: packet.shift === true, ability: packet.ability === true, reload: packet.reload === true,
   };
 }
 
 function message(session: Session, packet: Record<string, unknown>) {
   const error = (text: string) => send(session, { type: 'error', text });
   const hero: Hero = packet.hero === 'rift' ? 'rift' : 'volt';
+  const weapon = packet.weapon === 'sniper' ? 'sniper' : 'carbine';
   if (packet.type === 'create' || packet.type === 'join') {
     const name = (typeof packet.name === 'string' ? packet.name : '').trim().replace(/\s+/g, ' ').slice(0, 18) || 'Guest';
     const code = typeof packet.code === 'string' ? packet.code.toUpperCase().trim() : '';
@@ -82,7 +84,7 @@ function message(session: Session, packet: Record<string, unknown>) {
       const existing = rooms.get(code);
       if (!existing) return error('Room code expired or incorrect.');
       if (existing === session.room) return;
-      if (existing.humans.length >= 6) return error('That room is full.');
+      if (existing.humans.length >= ROOM_CAP) return error('That room is full.');
       if (existing.mode === 'practice' && (existing.phase === 'live' || existing.phase === 'countdown')) {
         return error('Your friend is in a solo drill. Ask them to return to the room.');
       }
@@ -93,7 +95,7 @@ function message(session: Session, packet: Record<string, unknown>) {
     }
     leave(session);
     session.room = room;
-    room.add(session.id, name, hero);
+    room.add(session.id, name, hero, weapon);
     send(session, { type: 'joined', state: room.state() });
     return;
   }
@@ -113,10 +115,23 @@ function message(session: Session, packet: Record<string, unknown>) {
     if (player) player.hero = hero;
     return;
   }
+  if (packet.type === 'weapon' && (room.phase === 'lobby' || room.phase === 'results')) {
+    const player = room.players.get(session.id);
+    if (player) player.weapon = weapon;
+    return;
+  }
+  if (packet.type === 'team' && (packet.team === 'blue' || packet.team === 'red')) {
+    if (!room.switchTeam(session.id, packet.team)) error('This team has no open slots.');
+    return;
+  }
   if (room.host !== session.id) return;
   if (packet.type === 'start' && (room.phase === 'lobby' || room.phase === 'results')) {
-    room.mode = room.humans.length === 1 ? 'practice' : 'ffa';
-    room.start();
+    const mode = packet.mode === 'teams' || packet.mode === 'ffa' || packet.mode === 'practice' ? packet.mode : undefined;
+    if (mode === 'practice' && room.humans.length > 1) return error('Solo Hunt requires one player.');
+    if (mode === 'teams' && packet.fill === false && new Set(room.humans.map(player => player.team)).size < 2) {
+      return error('Put a player on each team or enable AI fill.');
+    }
+    room.start(mode, typeof packet.fill === 'boolean' ? packet.fill : undefined);
   }
   if (packet.type === 'lobby') room.lobby();
   if (packet.type === 'finish' && room.mode === 'practice' && room.phase === 'live') room.finish();

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   BEAM_INTERVAL, BEAM_TICKS, BOOST_SPEED, SPEED, SURGE_TICKS, WELL_RADIUS, WELL_TICKS, advanceOrb,
-  gravityPull, heading, heroes, landing, neutralInput, rayFighter, rayLimit, standing, stepControls, walk,
+  combatRay, eyes, gravityPull, heading, heroes, landing, neutralInput, rayFighter, rayLimit, standing, stepControls, visible, walk,
+  phaseTarget, previewOrb, throwOrb, weapons, TEAM_GOAL,
 } from '../dist/shared/game.js';
+import { BALCONY, ROOM_CAP, sectorName, teamSpawns, TUNNEL_FLOOR } from '../dist/shared/switchyard.js';
 import { Room } from '../dist/server/room.js';
 
 const east = heading(0);
@@ -38,7 +40,7 @@ test('Phase Step crosses energy panels and clamps to the nearest safe side', () 
   near(landing(origin, east, 4, true).x, 31.5);
   near(landing(origin, east, .8, true).x, 27.89);
   near(landing(origin, east, 4).x, 27.89);
-  near(landing({ x: 23, y: 21, h: 0 }, east, 7, true).x, 23.69);
+  near(landing({ x: 23, y: 20, h: 0 }, east, 7, true).x, 23.69);
 });
 
 test('Solo Hunt spawns three patrolling sentinels and resolves both Rift abilities', () => {
@@ -176,7 +178,7 @@ test('Arc tracks aim each tick, damages on cadence and stops at cover', () => {
   const [first, second, covered] = ['bot-0', 'bot-1', 'bot-2'].map(id => room.players.get(id));
   Object.assign(pilot, standing({ x: 20, y: 20, h: 0 }));
   Object.assign(first, standing({ x: 22, y: 20, h: 0 }), { route: undefined });
-  Object.assign(second, standing({ x: 20, y: 17, h: 0 }), { route: undefined });
+  Object.assign(second, standing({ x: 17.3, y: 20, h: 0 }), { route: undefined });
   Object.assign(covered, standing({ x: 28, y: 20, h: 0 }), { route: undefined });
   room.enqueue('pilot', { ...neutralInput(1), ability: true });
   room.step();
@@ -184,9 +186,9 @@ test('Arc tracks aim each tick, damages on cadence and stops at cover', () => {
   assert.equal(room.state().tells[0].kind, 'arc');
   near(room.state().tells[0].end.x, 22 - .29);
   assert.equal(first.hp, 93);
-  room.enqueue('pilot', { ...neutralInput(2), aim: -Math.PI / 2 });
+  room.enqueue('pilot', { ...neutralInput(2), aim: Math.PI });
   room.step();
-  near(room.state().tells[0].end.y, 17 + .29);
+  near(room.state().tells[0].end.x, 17.3 + .29);
   assert.equal(second.hp, 100);
   advance(room, BEAM_INTERVAL - 1);
   assert.equal(second.hp, 93);
@@ -244,4 +246,170 @@ test('Orb bounces off a container and the field slows, pulls, and weakens jumps 
   assert.ok(Math.hypot(runner.vx, runner.vy) < SPEED * .46);
   advance(room, zone.until - room.tick);
   assert.equal(room.state().fields.length, 0);
+});
+
+function travel(player, x, y, ticks) {
+  for (let i = 0; i < ticks; i++) player = walk(player, { ...neutralInput(), x, y });
+  return player;
+}
+
+test('The elevated routes connect the yard, catwalk, internal stairs and warehouse second floor', () => {
+  const bridge = travel(standing({ x: 27.55, y: 8, h: BALCONY }), 0, 1, 80);
+  assert.ok(bridge.y > 15.8);
+  near(bridge.h, BALCONY);
+  assert.equal(sectorName(bridge), 'WAREHOUSE 2F');
+  const stairs = travel(standing({ x: 17.35, y: 22.03, h: 0 }), 1, 0, 67);
+  near(stairs.h, BALCONY);
+  assert.equal(sectorName(stairs), 'WAREHOUSE 2F');
+  const tower = travel(standing({ x: -17, y: -2, h: 0 }), 1, 0, 106);
+  near(tower.h, 3.6);
+  assert.equal(sectorName(tower), 'NORTH OVERLOOK');
+  near(rayLimit({ x: 27.55, y: 12, h: 1.6 }, heading(0, Math.PI / 2), 7), .92);
+});
+
+test('Opposite tunnel stairs work and concrete separates underground shots, Arc Line and Gravity Orb', () => {
+  const entry = travel(standing({ x: -13, y: 39.5, h: 0 }), 1, 0, 108);
+  near(entry.h, TUNNEL_FLOOR);
+  assert.equal(sectorName(entry), 'MAINTENANCE TUNNEL');
+  const exit = travel(standing({ x: 58.4, y: 39.5, h: TUNNEL_FLOOR }), 1, 0, 118);
+  near(exit.h, 0);
+  assert.ok(exit.x > 70);
+  const underground = { x: 22, y: 39.5, h: TUNNEL_FLOOR + 1.59 };
+  const up = heading(0, Math.PI / 2);
+  const { end, impact } = combatRay(underground, up, 26, 'rift', []);
+  near(end.h, -.38);
+  assert.equal(impact.material, 'floor');
+  near(rayLimit(underground, heading(0, -Math.PI / 2), 55), 1.59);
+  assert.ok(landing(underground, heading(0), 7, true).x <= 29);
+  assert.ok(landing({ ...underground, h: TUNNEL_FLOOR }, heading(Math.PI / 2), 7, true).y < 42 - .28);
+  let orb = { ...underground, owner: 'rift', velocity: { x: 3, y: 0, h: 6 }, at: 0, until: 84 };
+  let field;
+  for (let tick = 1; orb && tick <= 84; tick++) ({ orb, field } = advanceOrb(orb, tick));
+  near(field.h, TUNNEL_FLOOR);
+  assert.equal(gravityPull({ ...field, h: 0, id: 'surface' }, [field], field.at), undefined);
+});
+
+test('Solo patrols reach the storage room, catwalk, and far tunnel exit', () => {
+  const room = new Room('ROUTES', 'pilot');
+  room.add('pilot', 'Pilot', 'rift');
+  room.start();
+  const visited = [false, false, false];
+  for (let tick = 0; tick < 2600 && !visited.every(Boolean); tick++) {
+    room.step();
+    const [storage, bridge, tunnel] = ['bot-0', 'bot-1', 'bot-2'].map(id => room.players.get(id));
+    visited[0] ||= storage.x < 23.85 && storage.y > 14.6 && storage.y < 18.57;
+    visited[1] ||= bridge.h > 2.7 && bridge.y > 15.5 && bridge.y < 17.7;
+    visited[2] ||= tunnel.x > 70 && Math.abs(tunnel.h) < .01;
+  }
+  assert.deepEqual(visited, [true, true, true]);
+});
+
+test('Eight players start balanced 4v4 with covered spawns, ally-safe abilities and team scoring', () => {
+  for (const blue of teamSpawns.blue) for (const red of teamSpawns.red) assert.equal(visible(eyes(blue), eyes(red)), false);
+  const room = new Room('4V4FFA', 'p0');
+  for (let i = 0; i < ROOM_CAP; i++) room.add(`p${i}`, `Player ${i}`, 'volt');
+  room.start();
+  const blue = room.humans.filter(player => player.team === 'blue');
+  const red = room.humans.filter(player => player.team === 'red');
+  assert.equal(room.mode, 'teams');
+  assert.deepEqual([blue.length, red.length], [4, 4]);
+  assert.equal(new Set(room.humans.map(player => `${player.x}/${player.y}`)).size, ROOM_CAP);
+  assert.ok(blue.every(player => sectorName(player) === 'BLUE SPAWN'));
+  assert.ok(red.every(player => sectorName(player) === 'RED SPAWN'));
+  advance(room, 230);
+  const [shooter, ally] = blue;
+  const [opponent] = red;
+  Object.assign(shooter, standing({ x: 18, y: 20, h: 0 }));
+  Object.assign(ally, standing({ x: 20, y: 20, h: 0 }));
+  Object.assign(opponent, standing({ x: 22, y: 20, h: 0 }), { hp: 25 });
+  const field = { x: 20, y: 20, h: 0, owner: shooter.id, team: 'blue', at: room.tick, until: room.tick + 20 };
+  assert.equal(gravityPull(ally, [field], room.tick), undefined);
+  assert.ok(gravityPull(opponent, [field], room.tick));
+  room.enqueue(shooter.id, { ...neutralInput(1), fire: true });
+  room.step();
+  assert.equal(ally.hp, 100);
+  assert.equal(opponent.hp, 0);
+  assert.deepEqual(room.state().scores, { blue: 1, red: 0 });
+  room.remove(red[1].id);
+  room.add('late', 'Late join', 'rift');
+  assert.equal(room.players.get('late').team, 'red');
+  room.scores.blue = TEAM_GOAL;
+  room.step();
+  assert.equal(room.phase, 'results');
+  assert.deepEqual(room.winners, ['Blue']);
+});
+
+test('SR-90 ADS slows movement, fires once per press and reloads five rounds', () => {
+  const room = new Room('OPTICS', 'pilot');
+  room.add('pilot', 'Pilot', 'volt', 'sniper');
+  room.add('target', 'Target', 'rift');
+  room.start();
+  advance(room, 235);
+  const [shooter, target] = room.humans;
+  Object.assign(shooter, standing({ x: 18, y: 20, h: 0 }));
+  Object.assign(target, standing({ x: 22, y: 20, h: 0 }));
+  assert.equal(shooter.ammo, 5);
+  room.enqueue('pilot', { ...neutralInput(1), pitch: -.123, ads: true, fire: true, firePress: true });
+  room.step();
+  assert.equal(shooter.ads, true);
+  assert.equal(target.hp, 10);
+  assert.equal(shooter.ammo, 4);
+  advance(room, weapons.sniper.cadence + 1);
+  assert.equal(shooter.ammo, 4);
+  room.enqueue('pilot', { ...neutralInput(2), ads: true, firePress: true });
+  room.step();
+  assert.equal(target.hp, 0);
+  room.enqueue('pilot', { ...neutralInput(3), reload: true });
+  room.step();
+  assert.equal(shooter.reload - room.tick, weapons.sniper.reload);
+  advance(room, weapons.sniper.reload);
+  assert.equal(shooter.ammo, 5);
+  let aim = shooter;
+  let hip = shooter;
+  for (let i = 0; i < 18; i++) {
+    aim = stepControls(aim, { ...neutralInput(), y: 1, ads: true }, room.tick + i, []).player;
+    hip = stepControls(hip, { ...neutralInput(), y: 1 }, room.tick + i, []).player;
+  }
+  assert.ok(aim.vy < hip.vy * .7);
+});
+
+test('Phase Step previews a valid elevated platform and the orb preview matches the simulated impact', () => {
+  const source = standing({ x: 22, y: 20, h: 0 });
+  const ledge = phaseTarget(source, 0, .65);
+  near(ledge.h, 2.8);
+  assert.ok(ledge.x > 24 && ledge.x < 27);
+  const room = new Room('TARGET', 'pilot');
+  room.add('pilot', 'Pilot', 'rift');
+  const [rift] = room.humans;
+  Object.assign(rift, source, { aim: 0, pitch: .28 });
+  let orb = throwOrb(rift, 50);
+  const preview = previewOrb(rift, 50);
+  let impact;
+  for (let tick = 51; orb && tick <= 134; tick++) {
+    const result = advanceOrb(orb, tick);
+    orb = result.orb;
+    impact = result.field;
+  }
+  assert.deepEqual(preview.field, impact);
+  assert.ok(preview.path.length > 4);
+  const cast = stepControls(rift, { ...neutralInput(), shift: true, pitch: .65 }, 51, []);
+  assert.deepEqual(cast.phased.end, ledge);
+});
+
+test('Team Battleground can start and rematch with one human and seven bots', () => {
+  const room = new Room('AIFILL', 'pilot');
+  room.add('pilot', 'Pilot', 'rift', 'sniper');
+  assert.equal(room.switchTeam('pilot', 'red'), true);
+  room.start('teams', true);
+  let state = room.state();
+  assert.equal(state.players.length, ROOM_CAP);
+  assert.equal(state.players.filter(p => p.team === 'blue' && p.dummy).length, 4);
+  assert.equal(state.players.filter(p => p.team === 'red' && p.dummy).length, 3);
+  assert.equal(state.players.find(p => p.id === 'pilot').weapon, 'sniper');
+  room.finish();
+  room.start();
+  state = room.state();
+  assert.equal(state.mode, 'teams');
+  assert.equal(state.players.length, ROOM_CAP);
+  assert.deepEqual(state.scores, { blue: 0, red: 0 });
 });

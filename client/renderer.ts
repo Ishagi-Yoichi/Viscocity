@@ -1,9 +1,10 @@
 import * as T from 'three';
-import { SPEED, fighterEyes, heading, type Effect, type Fighter, type Hero, type Point } from '../shared/game.js';
+import { SPEED, WELL_RADIUS, weapons, fighterEyes, heading, type Effect, type Fighter, type Hero, type Point } from '../shared/game.js';
+import { tunnelLamps } from '../shared/switchyard.js';
 import { Carbine } from './carbine.js';
 import { CombatEffects, type CombatVisuals } from './combat-effects.js';
 import { Operator } from './operator.js';
-import { buildMap, buildSky, sunDirection, WarehouseAtmosphere } from './switchyard.js';
+import { buildMap, buildSky, skyHorizon, sunDirection, WarehouseAtmosphere } from './switchyard.js';
 
 const profiles = [
   { ratio: .72, shadow: 512, warm: 2.5, ambient: 1.45, fill: .62, flash: 1.8, sparks: 4 },
@@ -11,16 +12,23 @@ const profiles = [
   { ratio: 1.5, shadow: 2048, warm: 3.5, ambient: 1.56, fill: .79, flash: 12, sparks: 13 },
 ];
 const showcasePose = { x: 20.96, y: 25.76, h: .024, grounded: true, hp: 100, aim: Math.PI - .78, pitch: -.14 };
-type ViewMotion = { speed: number; side: number; tick: number; surge: boolean; arc: boolean; firing: boolean; reload: number; visible: boolean };
+type ViewMotion = { speed: number; side: number; tick: number; surge: boolean; arc: boolean; firing: boolean; reload: number; visible: boolean; ads: boolean; preview?: { path: Point[]; target: Point; well: boolean } };
 
 export class Renderer {
   readonly output: T.WebGLRenderer;
   private scene = new T.Scene();
   private weaponScene = new T.Scene();
-  private camera = new T.PerspectiveCamera(67, 1, .055, 122);
+  private camera = new T.PerspectiveCamera(67, 1, .055, 2500);
+  private sky: ReturnType<typeof buildSky>;
+  private adsBlend = 0;
+  private targetRing = new T.Mesh(new T.RingGeometry(.94, 1, 64).rotateX(-Math.PI / 2),
+    new T.MeshBasicMaterial({ color: '#cf9eff', transparent: true, opacity: .85, side: T.DoubleSide, depthWrite: false }));
+  private aimPath = new T.Line(new T.BufferGeometry(),
+    new T.LineDashedMaterial({ color: '#e5b7ff', dashSize: .2, gapSize: .13, transparent: true, opacity: .9 }));
   private gunCamera = new T.PerspectiveCamera(62, 1, .03, 8);
   private weapon: Carbine;
   private flashLight = new T.PointLight('#ffbc70', 0, 4, 1.6);
+  private tunnelLights = [new T.PointLight('#ffb870', 0, 10, 2), new T.PointLight('#ffcc8d', 0, 10, 2)];
   private ambient = new T.HemisphereLight('#dadce1', '#b5a084');
   private sun = new T.DirectionalLight('#ffce8e');
   private fill = new T.DirectionalLight('#bad8f4');
@@ -52,19 +60,24 @@ export class Renderer {
     this.output.shadowMap.enabled = true;
     this.output.shadowMap.type = T.PCFShadowMap;
     this.output.shadowMap.autoUpdate = false;
-    this.scene.background = new T.Color('#ae9a82');
-    this.scene.fog = new T.FogExp2('#aa9780', .027);
-    this.sun.target.position.set(29, 0, 20);
-    this.sun.position.copy(this.sun.target.position).addScaledVector(sunDirection, 72);
+    this.scene.background = new T.Color(skyHorizon);
+    this.scene.fog = new T.FogExp2(skyHorizon, .020);
+    this.sun.target.position.set(29, 0, 15);
+    this.sun.position.copy(this.sun.target.position).addScaledVector(sunDirection, 100);
     this.sun.castShadow = true;
     const shadow = this.sun.shadow;
-    Object.assign(shadow.camera, { left: -38, right: 38, top: 30, bottom: -30, near: 32, far: 112 });
+    Object.assign(shadow.camera, { left: -66, right: 66, top: 42, bottom: -42, near: 36, far: 169 });
     shadow.camera.updateProjectionMatrix();
     shadow.normalBias = .055;
     shadow.bias = -.0002;
     this.fill.position.set(25, 14, -19);
-    this.scene.add(this.ambient, this.flashLight, this.sun, this.sun.target, this.fill);
-    buildSky(this.scene);
+    this.scene.add(this.ambient, this.flashLight, this.sun, this.sun.target, this.fill, ...this.tunnelLights);
+    this.sky = buildSky(this.scene);
+    this.aimPath.geometry.setAttribute('position', new T.BufferAttribute(new Float32Array(96 * 3), 3));
+    this.aimPath.geometry.setAttribute('lineDistance', new T.BufferAttribute(new Float32Array(96), 1));
+    this.targetRing.visible = this.aimPath.visible = false;
+    this.aimPath.frustumCulled = false;
+    this.scene.add(this.targetRing, this.aimPath);
     buildMap(this.scene);
     this.atmosphere = new WarehouseAtmosphere(this.scene);
     const outline = new T.Mesh(new T.RingGeometry(.75, .758, 64).rotateX(-Math.PI / 2),
@@ -207,7 +220,9 @@ export class Renderer {
     this.hasPOV = Boolean(pov);
     const ease = 1 - Math.exp(-dt / 72);
     const reduced = this.reducedMotion.matches;
-    const fov = 67 + (motion?.surge ? (reduced ? 2 : 8.2) : 0);
+    this.adsBlend = T.MathUtils.lerp(this.adsBlend, motion?.ads ? 1 : 0, ease);
+    const baseFov = 67 + (motion?.surge ? (reduced ? 2 : 8.2) : 0);
+    const fov = T.MathUtils.lerp(baseFov, weapons[pov?.weapon ?? 'carbine'].fov, this.adsBlend);
     if (Math.abs(this.camera.fov - fov) > .01) {
       this.camera.fov += (fov - this.camera.fov) * ease;
       this.camera.updateProjectionMatrix();
@@ -226,7 +241,7 @@ export class Renderer {
       const step = Math.cos(pov.stride * Math.PI) * Math.min(1, (motion?.speed ?? 0) / SPEED);
       const tilt = reduced ? 0 : (motion?.side ?? 0) * -.0027 + step * .007;
       this.viewRoll += (tilt - this.viewRoll) * ease;
-      this.camera.rotateZ(this.viewRoll);
+      this.camera.rotateZ(this.viewRoll * (1 - this.adsBlend));
     } else {
       const orbit = reduced ? 0 : Math.sin(now * .00021);
       this.camera.position.set(17.62 + orbit * .14, .96 + orbit * .038, 25.92 + orbit * .16);
@@ -236,6 +251,40 @@ export class Renderer {
       this.aimTurn.set(0, 0);
     }
     this.camera.updateMatrixWorld();
+    this.sky.position.copy(this.camera.position);
+    const preview = motion?.preview;
+    this.targetRing.visible = Boolean(preview);
+    this.aimPath.visible = Boolean(preview?.path.length);
+    if (preview) {
+      this.targetRing.position.set(preview.target.x, preview.target.h + .027, preview.target.y);
+      this.targetRing.scale.setScalar(preview.well ? WELL_RADIUS : .72);
+      if (preview.path.length) {
+        const shape = this.aimPath.geometry;
+        const positions = shape.getAttribute('position');
+        const distances = shape.getAttribute('lineDistance');
+        let length = 0;
+        for (const [index, point] of preview.path.entries()) {
+          const previous = preview.path[index - 1];
+          if (previous) length += Math.hypot(point.x - previous.x, point.y - previous.y, point.h - previous.h);
+          positions.setXYZ(index, point.x, point.h + .03, point.y);
+          distances.setX(index, length);
+        }
+        positions.needsUpdate = distances.needsUpdate = true;
+        shape.setDrawRange(0, preview.path.length);
+      }
+    }
+    const tunnel = pov && pov.h < -.25;
+    const nearby = tunnel ? [...tunnelLamps].sort((a, b) => Math.abs(a.x - pov.x) - Math.abs(b.x - pov.x)) : [];
+    const fog = this.scene.fog as T.FogExp2;
+    fog.color.set(tunnel ? '#302e2b' : skyHorizon);
+    fog.density = tunnel ? .047 : .020;
+    this.ambient.intensity = profile.ambient * (tunnel ? .46 : 1);
+    this.fill.intensity = profile.fill * (tunnel ? .27 : 1);
+    for (const [index, light] of this.tunnelLights.entries()) {
+      const lamp = nearby[index];
+      light.intensity = lamp ? (this.quality > 0 || index === 0 ? 12 : 0) : 0;
+      if (lamp) light.position.set(lamp.x, lamp.h - .15, lamp.y);
+    }
     const living = new Set<string>();
     for (const player of players) {
       if (player.id === localId) continue;
@@ -243,6 +292,7 @@ export class Renderer {
       const model = this.actor(player);
       living.add(player.id);
       model.pose(player, now, dt);
+      model.markAlly(Boolean(pov?.team && pov.team === player.team && player.hp));
       model.castShadow(this.quality === 2);
     }
     for (const [id, model] of this.actors) if (!living.has(id)) {
@@ -251,9 +301,10 @@ export class Renderer {
     }
     const age = now - this.recoilAt;
     if (pov && motion?.visible) {
+      this.weapon.equip(pov.weapon);
       this.weapon.pose(now, dt, age, Math.min(1.5, motion.speed / SPEED) * (pov.grounded ? 1 : .3),
         motion.firing ? 0 : Math.max(pov.sprintBlend, Number(motion.surge)), motion.reload,
-        this.gunCamera.aspect, this.aimTurn, this.quality, pov.stride, motion.arc);
+        this.gunCamera.aspect, this.aimTurn, this.quality, pov.stride, motion.arc, this.adsBlend);
       this.flashLight.color.set(motion.arc ? '#60ccff' : '#ffbc70');
       this.flashLight.intensity = motion.arc ? profile.flash * .62 : age < 48 ? profile.flash * (1 - age / 48) : 0;
       this.flashLight.position.copy(this.projectGun(motion.arc ? this.weapon.emitter : this.weapon.muzzle));
@@ -268,7 +319,7 @@ export class Renderer {
       this.nextShadow = now + (this.showcaseVisible ? 85 : 45);
     }
     this.output.render(this.scene, this.camera);
-    if (motion?.visible) {
+    if (motion?.visible && !(pov?.weapon === 'sniper' && this.adsBlend > .76)) {
       this.output.clearDepth();
       this.output.render(this.weaponScene, this.gunCamera);
     }

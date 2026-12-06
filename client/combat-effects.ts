@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { ROOM_CAP } from '../shared/switchyard.js';
 import { WELL_RADIUS, type Effect, type Fighter, type GravityField, type GravityOrb, type Impact, type Point, type Telegraph } from '../shared/game.js';
 import { shadowTexture } from './model-parts.js';
 
@@ -69,7 +70,7 @@ export class CombatEffects {
     this.strokes.instanceMatrix.setUsage(T.DynamicDrawUsage);
     this.strokes.renderOrder = 2;
     scene.add(this.strokes);
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < ROOM_CAP; i++) {
       const group = new T.Group();
       const halo = new T.Sprite(new T.SpriteMaterial({ map: haloMap, color: '#a450ff', transparent: true, depthWrite: false,
         blending: T.AdditiveBlending, toneMapped: false }));

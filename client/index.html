@@ -23,7 +23,7 @@
         <div class="map-title">
           <div class="location"><i></i> CENTRAL FREIGHT TERMINAL</div>
           <h1>SWITCH<span>YARD</span></h1>
-          <p class="menu-copy">Sweep the depot for sentinels or take on your squad in a private Free-for-All.</p>
+          <p class="menu-copy">Sweep the depot solo or open a private room for Free-for-All and 4v4.</p>
         </div>
         <div class="showcase" aria-hidden="true">
           <span class="label">Selected operator</span>
@@ -46,7 +46,7 @@
           </div>
           <div id="room" hidden>
             <div class="room-key"><div><span class="label">Room code</span><strong id="code"></strong></div><button class="secondary" id="copy">Copy Invite</button></div>
-            <ol class="roster" id="roster" aria-label="Players"></ol>
+            <div class="team-rosters" id="roster" aria-label="Team assignments"></div>
             <button class="text-button" id="leave">Leave Room</button>
           </div>
           <p id="notice" class="notice" role="status"></p>
@@ -54,6 +54,7 @@
         <section class="panel hero-select" aria-labelledby="operators-heading">
           <div class="panel-heading"><h2 id="operators-heading">Operator Selection</h2></div>
           <div id="heroes" class="heroes"></div>
+          <label class="loadout">Weapon <select id="weapon-choice" aria-label="Weapon loadout"><option value="carbine">VX-18 Carbine</option><option value="sniper">SR-90 Sniper Rifle</option></select></label>
         </section>
         <section class="panel deployment" aria-labelledby="deploy-heading">
           <div class="panel-heading"><h2 id="deploy-heading">Deployment</h2></div>
@@ -61,6 +62,10 @@
           <p id="deploy-copy">Solo hunt with three sentinels.</p>
           <button class="primary" id="practice">Quick Deploy <span aria-hidden="true">↗</span></button>
           <button class="primary" id="start" hidden>Start Hunt</button>
+          <div id="team-deploy" class="team-deploy" hidden>
+            <label><input id="fill-bots" type="checkbox" checked> Fill empty slots with AI</label>
+            <button class="secondary" id="start-teams">Start 4v4 Match</button>
+          </div>
         </section>
       </div>
       <footer class="footer">
@@ -68,6 +73,9 @@
       </footer>
     </section>
     <section class="hud" id="hud" aria-label="Match HUD" hidden>
+      <canvas id="radar" class="radar" width="204" height="144" aria-label="Tactical minimap"></canvas>
+      <div id="scope" class="scope" aria-hidden="true" hidden><i></i></div>
+      <div id="scoreboard" class="scoreboard overlay-panel" hidden><h2>Scoreboard</h2><div id="scoreboard-content"></div></div>
       <div class="navigation">
         <div class="objective" id="objective"></div>
         <div class="compass" id="compass"><span></span><strong></strong><span></span></div>
@@ -85,7 +93,7 @@
           <div><span class="label" id="operator-name"></span><strong id="health">100</strong><div class="meter"><i id="health-bar"></i></div></div>
         </div>
         <div class="abilities" id="abilities"></div>
-        <div class="weapon"><span class="label">VX-18 / CARBINE</span><div><strong id="ammo"></strong><span id="mag-capacity"></span></div><div class="meter"><i id="mag-bar"></i></div></div>
+        <div class="weapon"><span class="label" id="weapon-label">VX-18 / CARBINE</span><div><strong id="ammo"></strong><span id="mag-capacity"></span></div><div class="meter"><i id="mag-bar"></i></div></div>
       </div>
       <button class="pause-key" id="pause"><kbd>ESC</kbd> Menu</button>
     </section>

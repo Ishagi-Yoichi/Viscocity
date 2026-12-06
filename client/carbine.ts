@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { RELOAD_STAGES } from '../shared/game.js';
+import { RELOAD_STAGES, type Weapon } from '../shared/game.js';
 import { Parts, segment, shadowTexture } from './model-parts.js';
 
 const material = new T.MeshPhongMaterial({ color: '#ffffff', vertexColors: true, specular: '#575959', shininess: 43 });
@@ -113,6 +113,27 @@ function flashGeometry() {
   return result;
 }
 
+function sniperBody() {
+  const rifle = new Parts()
+    .chamfer(graphite, 0, .01, -.12, .10, .108, .55)
+    .chamfer(green, 0, -.045, -.38, .108, .076, .61)
+    .chamfer(ink, 0, -.014, .235, .10, .092, .27)
+    .chamfer(green, 0, .036, .25, .093, .04, .22)
+    .chamfer(ink, 0, -.019, .37, .115, .121, .03)
+    .chamfer(graphite, 0, -.105, .101, .06, .143, .092)
+    .cylinder(steel, 0, .025, -.85, .018, .025, .68, true)
+    .cylinder(ink, 0, .025, -1.19, .033, .032, .09, true)
+    .cylinder(graphite, 0, .16, -.29, .036, .036, .33, true)
+    .cylinder(steel, 0, .16, -.505, .053, .04, .115, true)
+    .cylinder('#415e72', 0, .16, -.565, .044, .044, .01, true)
+    .cylinder(ink, 0, .16, -.109, .045, .045, .093, true)
+    .cylinder('#2a4b5c', 0, .16, -.061, .038, .038, .012, true)
+    .cylinder(graphite, 0, .204, -.28, .027, .027, .056);
+  for (const z of [-.39, -.205]) rifle.chamfer(steel, 0, .103, z, .069, .066, .048);
+  for (let z = -.65; z < -.32; z += .053) rifle.chamfer(ink, 0, -.075, z, .102, .015, .018);
+  return rifle.finish();
+}
+
 export class Carbine {
   readonly root = new T.Group();
   readonly muzzle = new T.Object3D();
@@ -134,6 +155,12 @@ export class Carbine {
   private running = 0;
   private channel = 0;
   private sway = new T.Vector2();
+  private bodyMesh: T.Mesh;
+  private sniperMesh = new T.Mesh(sniperBody(), material);
+  private rifleMag: T.Mesh<T.BufferGeometry, T.MeshPhongMaterial>;
+  private sniperMag = new T.Mesh(new Parts().chamfer(ink, 0, -.039, 0, .082, .115, .128).finish(), material);
+  private lens: T.Mesh;
+  private equipped: Weapon = 'carbine';
 
   constructor(scene: T.Scene) {
     const cuff = sleeve();
@@ -146,10 +173,22 @@ export class Carbine {
       color: '#8dd8d3', transparent: true, opacity: .19, side: T.DoubleSide, depthWrite: false,
     }));
     glass.position.set(0, .172, -.19);
-    this.root.add(new T.Mesh(body(), material), this.mag, this.bolt, this.muzzle, ...this.sleeves, ...this.gloves);
-    this.root.add(glass);
+    this.bodyMesh = new T.Mesh(body(), material);
+    this.rifleMag = this.mag;
+    this.lens = glass;
+    this.sniperMesh.visible = this.sniperMag.visible = false;
+    this.root.add(this.bodyMesh, this.sniperMesh, this.rifleMag, this.sniperMag, this.bolt, this.muzzle, ...this.sleeves, ...this.gloves, glass);
     scene.add(this.root);
     this.flash.visible = this.flashHalo.visible = false;
+  }
+  equip(weapon: Weapon) {
+    if (weapon === this.equipped) return;
+    this.equipped = weapon;
+    const sniper = weapon === 'sniper';
+    this.sniperMesh.visible = this.sniperMag.visible = sniper;
+    this.lens.visible = this.bodyMesh.visible = this.rifleMag.visible = !sniper;
+    this.mag = sniper ? this.sniperMag : this.rifleMag;
+    this.muzzle.position.set(0, .023, sniper ? -1.24 : -.834);
   }
 
   reset() {
@@ -158,7 +197,7 @@ export class Carbine {
   }
 
   pose(now: number, dt: number, elapsedShot: number, moving: number, sprint: number, progress: number, aspect: number,
-    turn: T.Vector2, quality: number, stride: number, arc: boolean) {
+    turn: T.Vector2, quality: number, stride: number, arc: boolean, ads: number) {
     const soften = 1 - Math.exp(-dt / 87);
     this.gait = T.MathUtils.lerp(this.gait, moving, soften);
     this.running = T.MathUtils.lerp(this.running, Math.min(1, moving) * sprint * (arc ? .28 : 1), soften);
@@ -186,6 +225,12 @@ export class Carbine {
     this.mag.rotation.set(.08 + release * .14, -release * .24, -release * .24);
     this.mag.visible = progress < .39 || progress > .47;
     this.bolt.position.set(-.058, .013, -.087 + Math.max(recoil * .07, boltPull * .075));
+    if (this.equipped === 'sniper') {
+      const cycle = ease(elapsedShot, 145, 255) * (1 - ease(elapsedShot, 365, 530));
+      this.bolt.position.x = -.055 - cycle * .022;
+      this.bolt.position.z += cycle * .095;
+      this.bolt.rotation.z = cycle * -.6;
+    } else this.bolt.rotation.z = 0;
     this.wrists[0].set(
       T.MathUtils.lerp(-.078, this.mag.position.x - .059, reach), T.MathUtils.lerp(-.049, this.mag.position.y - .093, reach),
       T.MathUtils.lerp(-.367, this.mag.position.z + .033, reach),
@@ -208,5 +253,11 @@ export class Carbine {
     this.flash.rotation.z = Math.floor(now / 20) * 1.12;
     this.flash.scale.setScalar(.71 + .55 * recoil);
     this.flash.material.opacity = Math.max(0, (1 - elapsedShot / 60) * .92);
+    const alignment = ads * (1 - dip * .68);
+    this.root.position.x = T.MathUtils.lerp(this.root.position.x, 0, alignment);
+    this.root.position.y = T.MathUtils.lerp(this.root.position.y, -.174 + recoil * .012, alignment);
+    this.root.rotation.y *= 1 - alignment;
+    this.root.rotation.z *= 1 - alignment;
+    this.root.rotation.x *= 1 - alignment * .8;
   }
 }

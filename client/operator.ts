@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { blocks, SPEED, type Body, type Hero } from '../shared/game.js';
+import { TUNNEL_FLOOR } from '../shared/switchyard.js';
 import { joint, Parts, segment, shadowTexture } from './model-parts.js';
 
 type Role = Hero | 'sentinel';
@@ -15,6 +16,8 @@ const glow = new T.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
 const shapes = new Map<Role, ReturnType<typeof makeGeometry>>();
 const shadowQuad = new T.PlaneGeometry(1, 1);
 const flare = new T.PlaneGeometry(.25, .25);
+const chevron = new T.OctahedronGeometry(.075);
+const allyMaterial = new T.MeshBasicMaterial({ color: '#74e6ff', toneMapped: false });
 const flashMap = shadowTexture((x, y) => Math.max(0, 1 - Math.hypot(x, y)) ** 2.1, 255);
 const kneePole = new T.Vector3(0, 0, -1);
 const leftElbow = new T.Vector3(-1, -.7, .18).normalize();
@@ -119,7 +122,7 @@ function makeGeometry(role: Role) {
 function wrap(angle: number) { return Math.atan2(Math.sin(angle), Math.cos(angle)); }
 
 function surfaceBelow(player: Pose) {
-  let surface = 0;
+  let surface = TUNNEL_FLOOR;
   for (const box of blocks) {
     const top = box.h + box.height;
     if (top > surface && top <= player.h + .03 && player.x >= box.x && player.x <= box.x + box.w
@@ -130,6 +133,7 @@ function surfaceBelow(player: Pose) {
 
 export class Operator {
   readonly root = new T.Group();
+  private marker = new T.Mesh(chevron, allyMaterial);
   private hips = new T.Group();
   private torso = new T.Group();
   private head = new T.Group();
@@ -151,6 +155,9 @@ export class Operator {
   private firedAt = -1000;
 
   constructor(private scene: T.Scene, readonly role: Role) {
+    this.marker.position.y = 1.96;
+    this.marker.visible = false;
+    this.root.add(this.marker);
     let geometry = shapes.get(role);
     if (!geometry) { geometry = makeGeometry(role); shapes.set(role, geometry); }
     const model = geometry;
@@ -206,6 +213,7 @@ export class Operator {
   collapseVisible(now: number) { return now - this.eliminatedAt < 510; }
 
   fire(now: number) { this.firedAt = now; }
+  markAlly(visible: boolean) { this.marker.visible = visible; }
 
   castShadow(enabled: boolean) {
     for (const mesh of this.shadowCasters) mesh.castShadow = enabled;

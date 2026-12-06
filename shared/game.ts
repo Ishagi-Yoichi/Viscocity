@@ -1,5 +1,6 @@
-export const WIDTH = 58;
-export const DEPTH = 40;
+import { blocks, railMembers, TUNNEL_FLOOR, type Team } from './switchyard.js';
+export { blocks, DEPTH, routes, spawns, WIDTH } from './switchyard.js';
+
 export const TICK_RATE = 60;
 export const STEP = 1 / TICK_RATE;
 export const RADIUS = .29;
@@ -18,6 +19,12 @@ export const BLINK_RANGE = 7;
 export const MAG = 18;
 export const HP = 100;
 export const KILL_GOAL = 15;
+export const TEAM_GOAL = 25;
+export const weapons = {
+  carbine: { name: 'VX-18 Carbine', label: 'VX-18 / CARBINE', mag: 18, cadence: 8, reload: 66, range: 55, damage: 25, head: 25, fov: 49 },
+  sniper: { name: 'SR-90 Sniper Rifle', label: 'SR-90 / SNIPER', mag: 5, cadence: 64, reload: 116, range: 130, damage: 90, head: 125, fov: 26 },
+} as const;
+export type Weapon = keyof typeof weapons;
 export const MATCH_TICKS = 180 * TICK_RATE;
 export const RESPAWN_TICKS = 120;
 export const SPAWN_GUARD = 45;
@@ -29,78 +36,59 @@ export type Body = Point & {
   coyote: number; jumpBuffer: number; recovery: number; stride: number;
 };
 export type Material = 'concrete' | 'metal' | 'cargo' | 'crate' | 'energy' | 'walk' | 'rail';
-export type Block = Point & { w: number; d: number; height: number; material: Material };
-const block = (x: number, y: number, w: number, d: number, height: number, material: Material, h = 0): Block =>
-  ({ x, y, w, d, height, material, h });
+export type Block = Point & { w: number; d: number; height: number; material: Material; surface?: 'ground'; tint?: string };
 
-export const blocks: Block[] = [
-  block(-.6, 0, .6, 40, 6, 'concrete'), block(58, 0, .6, 40, 6, 'concrete'),
-  block(0, -.6, 58, .6, 6, 'metal'), block(0, 40, 58, .6, 6, 'metal'),
-  // Loading hall, open at the centre and at the ends.
-  block(15, 14, 9, .6, 5.5, 'concrete'), block(31, 14, 10, .6, 5.5, 'concrete'),
-  block(15, 14.6, .6, 6.4, 5.5, 'concrete'), block(15, 26, .6, 3, 5.5, 'concrete'),
-  block(40.4, 14.6, .6, 6.9, 5.5, 'concrete'), block(40.4, 27, .6, 2, 5.5, 'concrete'),
-  block(15, 29, 6, .5, 4.3, 'metal'), block(34, 29, 7, .5, 4.3, 'metal'),
-  block(24, 18, 3, 7, 2.6, 'cargo'), block(31, 24, 5, 2.5, 2.65, 'cargo'),
-  block(28.2, 18, .23, 2.9, 2.85, 'energy'), block(45, 23, 3.7, .23, 2.85, 'energy'),
-  block(19, 23, 1.6, 1.6, 1.07, 'crate'), block(34, 17, 1.7, 1.7, 1.17, 'crate'),
-  block(6, 10, 3, 8, 2.8, 'cargo'), block(6, 23, 3, 7, 2.75, 'cargo'),
-  block(12, 32, 7, 2.5, 2.7, 'cargo'), block(25, 33, 2.3, 1.7, 1.1, 'crate'),
-  block(46, 9, 8, 3, 2.7, 'cargo'), block(47, 30, 2.4, 7, 2.7, 'cargo'),
-  block(51, 18, 2, 2, 1.4, 'crate'), block(52, 24, 2, 2, 1.2, 'crate'),
-  block(25, 14.5, .7, .7, 5.5, 'concrete'), block(31, 14.5, .7, .7, 5.5, 'concrete'),
-  block(22, 27.3, .7, .7, 4.3, 'concrete'), block(34, 27.3, .7, .7, 4.3, 'concrete'),
-  block(27.7, 13.96, .6, .48, 6, 'metal'), block(27.7, 28.96, .6, .48, 6, 'metal'),
-  // Cross the north gallery above the lower service lanes.
-  block(16, 6, 25, 3.5, .3, 'walk', 2.5),
-  block(16, 6, 25, .12, .9, 'rail', 2.8), block(16, 9.38, 25, .12, .9, 'rail', 2.8),
-  block(19, 6.35, .62, .62, 2.5, 'metal'), block(38, 8.55, .62, .62, 2.5, 'metal'),
-  ...Array.from({ length: 14 }, (_, i) => block(9 + i * .5, 6.35, .5, 2.8, (i + 1) * .2, 'walk')),
-  ...Array.from({ length: 14 }, (_, i) => block(41 + i * .5, 6.35, .5, 2.8, (14 - i) * .2, 'walk')),
-];
+const cellSize = 8;
+const cells = new Map<string, Block[]>();
+for (const box of blocks) {
+  for (let x = Math.floor((box.x - RADIUS) / cellSize); x <= Math.floor((box.x + box.w + RADIUS) / cellSize); x++) {
+    for (let y = Math.floor((box.y - RADIUS) / cellSize); y <= Math.floor((box.y + box.d + RADIUS) / cellSize); y++) {
+      const key = `${x}/${y}`;
+      const cell = cells.get(key);
+      if (cell) cell.push(box);
+      else cells.set(key, [box]);
+    }
+  }
+}
 
-export const spawns: (Point & { aim: number })[] = [
-  { x: 12, y: 26, h: 0, aim: -.16 }, { x: 3, y: 6, h: 0, aim: .5 },
-  { x: 4, y: 36, h: 0, aim: -.31 }, { x: 26, y: 36.5, h: 0, aim: -1.2 },
-  { x: 53, y: 34, h: 0, aim: -2.5 }, { x: 54, y: 14, h: 0, aim: 2.8 },
-  { x: 29, y: 8, h: 2.8, aim: .04 }, { x: 43, y: 4, h: 0, aim: 2.1 },
-];
-export const routes: Point[][] = [
-  [{ x: 19, y: 25.5, h: 0 }, { x: 22, y: 26, h: 0 }, { x: 23, y: 19, h: 0 }, { x: 18, y: 19, h: 0 }, { x: 17, y: 25.5, h: 0 }],
-  [{ x: 47, y: 16, h: 0 }, { x: 44, y: 21, h: 0 }, { x: 43, y: 26, h: 0 }, { x: 43, y: 16, h: 0 }],
-  [{ x: 24, y: 35.5, h: 0 }, { x: 34, y: 35.5, h: 0 }, { x: 37, y: 32, h: 0 }, { x: 29, y: 31, h: 0 }],
-];
+function localBlocks(point: GroundPoint) {
+  return cells.get(`${Math.floor(point.x / cellSize)}/${Math.floor(point.y / cellSize)}`) ?? [];
+}
+
+const rayBlocks = blocks.flatMap(box => box.material === 'rail' ? railMembers(box) : [box]);
 
 export const heroes = {
   volt: { name: 'Volt', role: 'Electric duelist', color: '#f7d65a', shift: 'Surge', ability: 'Arc Line', shiftTicks: 420, abilityTicks: 720 },
   rift: { name: 'Rift', role: 'Spatial disruptor', color: '#b9a0ff', shift: 'Phase Step', ability: 'Gravity Well', shiftTicks: 540, abilityTicks: 780 },
 } as const;
 export type Hero = keyof typeof heroes;
-export type Mode = 'practice' | 'ffa';
+export type Mode = 'practice' | 'ffa' | 'teams';
 export type Phase = 'lobby' | 'countdown' | 'live' | 'results';
 export type Input = GroundPoint & {
   seq: number; aim: number; pitch: number; jump: boolean; sprint: boolean;
   fire: boolean; reload: boolean; shift: boolean; ability: boolean;
+  ads?: boolean; firePress?: boolean;
 };
 export type Fighter = Body & {
   id: string; name: string; hero: Hero; aim: number; pitch: number; hp: number; ammo: number; kills: number;
   dummy: boolean; ack: number; respawn: number; guard: number; reload: number; reloadStart: number; nextShot: number;
-  shift: number; ability: number; boost: number; arcUntil: number; phaseCast?: PhaseCast;
+  shift: number; ability: number; boost: number; arcUntil: number; phaseCast?: PhaseCast; team?: Team;
+  weapon: Weapon; ads: boolean; deaths: number; lastShot: number;
 };
 export type Impact = { material: Material | 'floor' | 'fighter'; normal?: Point };
 export type Effect = Point & {
   kind: 'shot' | 'hit' | 'elim' | 'dash' | 'phase' | 'surge' | 'orb' | 'well' | 'spawn';
-  at: number; owner: string; target?: string; end?: Point; impact?: Impact; input?: number;
+  at: number; owner: string; target?: string; end?: Point; impact?: Impact; input?: number; weapon?: Weapon;
 };
 export type PhaseCast = { from: Point; end: Point; aim: number; until: number };
 export type Telegraph = Point & {
   kind: 'phase' | 'arc'; owner: string; at: number; until: number; end: Point; impact?: Impact;
 };
-export type GravityOrb = Point & { owner: string; velocity: Point; at: number; until: number };
-export type GravityField = Point & { owner: string; at: number; until: number };
+export type GravityOrb = Point & { owner: string; team?: Team; velocity: Point; at: number; until: number };
+export type GravityField = Point & { owner: string; team?: Team; at: number; until: number };
 export type RoomState = {
   code: string; host: string; mode: Mode; phase: Phase; tick: number; ends: number;
-  players: Fighter[]; tells: Telegraph[]; orbs: GravityOrb[]; fields: GravityField[]; effects: Effect[]; winners: string[];
+  players: Fighter[]; tells: Telegraph[]; orbs: GravityOrb[]; fields: GravityField[]; effects: Effect[]; winners: string[]; scores: Record<Team, number>;
 };
 export const neutralInput = (seq = 0): Input => ({
   x: 0, y: 0, seq, aim: 0, pitch: 0, jump: false, sprint: false, fire: false, reload: false, shift: false, ability: false,
@@ -145,11 +133,12 @@ function slide(body: Body) {
     body.x += body.vx * STEP / substeps;
     body.y += body.vy * STEP / substeps;
     for (let pass = 0; pass < 3; pass++) {
-      const box = blocks.find(candidate => blocksBody(candidate, body.h) && capsuleOverlaps(body, candidate));
+      const nearby = localBlocks(body);
+      const box = nearby.find(candidate => blocksBody(candidate, body.h) && capsuleOverlaps(body, candidate));
       if (!box) break;
       const top = box.h + box.height;
       if (body.grounded && top - body.h <= .225
-        && !blocks.some(other => blocksBody(other, top) && capsuleOverlaps(body, other))) {
+        && !nearby.some(other => blocksBody(other, top) && capsuleOverlaps(body, other))) {
         body.h = top;
         continue;
       }
@@ -208,8 +197,8 @@ export function walk(body: Body, input: Input, speed = SPEED, overdrive = false,
   if (result.grounded) result.stride += Math.hypot(result.x - body.x, result.y - body.y) / (overdrive ? 1.62 : 1.87);
   const vertical = jumping ? 5.8 * (pull ? .48 : 1) : result.vertical - 17.5 * STEP;
   let height = result.h + vertical * STEP;
-  let support = 0;
-  for (const box of blocks) {
+  let support = -Infinity;
+  for (const box of localBlocks(result)) {
     if (!capsuleOverlaps(result, box)) continue;
     const top = box.h + box.height;
     if (top <= result.h + .008) support = Math.max(top, support);
@@ -249,20 +238,14 @@ function bounds(origin: Point, dir: Point, box: Block, padding = 0, flat = false
   if (lo <= hi && hi >= 0) return [Math.max(0, lo), hi, normal];
 }
 
-export function raySurface(origin: Point, dir: Point, range: number, padding = 0): { range: number; impact?: Impact } {
+export function raySurface(origin: Point, dir: Point, range: number, padding = 0, phase = false): { range: number; impact?: Impact } {
   let impact: Impact | undefined;
-  if (dir.h < -.00001 && origin.h >= padding) {
-    const floor = (padding - origin.h) / dir.h;
-    if (floor <= range) {
-      range = floor;
-      impact = { material: 'floor', normal: { x: 0, y: 0, h: 1 } };
-    }
-  }
-  for (const box of blocks) {
+  for (const box of rayBlocks) {
+    if (phase && box.material === 'energy') continue;
     const interval = bounds(origin, dir, box, padding);
     if (interval && interval[0] <= range) {
       range = interval[0];
-      impact = { material: box.material, normal: interval[2] };
+      impact = { material: box.surface === 'ground' ? 'floor' : box.material, normal: interval[2] };
     }
   }
   return { range, impact };
@@ -303,13 +286,52 @@ export function visible(from: Point, to: Point) {
   return rayLimit(from, direction, length) >= length - .012;
 }
 
+export function phaseTarget(player: Body, aim: number, pitch: number): Point | undefined {
+  const origin = { x: player.x, y: player.y, h: player.h };
+  const forward = heading(aim);
+  const ray = heading(aim, pitch);
+  const eye = fighterEyes(player);
+  const view = raySurface(eye, ray, BLINK_RANGE, 0, true);
+  const wanted = offset(eye, ray, view.range);
+  const distanceOnFloor = Math.hypot(wanted.x - eye.x, wanted.y - eye.y);
+  for (let metres = distanceOnFloor; metres > .12; metres -= .16) {
+    const probe = offset(origin, forward, metres);
+    probe.h = eye.h + Math.tan(pitch) * metres + .08;
+    const down = raySurface(probe, { x: 0, y: 0, h: -1 }, Math.max(0, probe.h - TUNNEL_FLOOR));
+    if (!down.impact) continue;
+    const target = { ...probe, h: probe.h - down.range };
+    if (distance(origin, target) > BLINK_RANGE + .015) continue;
+    const pathHeight = Math.max(origin.h, target.h);
+    const sender = { ...origin, h: pathHeight };
+    const flat = landing(sender, forward, metres, true);
+    if (distance(sender, flat) + .021 < metres) continue;
+    const verticalClear = (point: Point) => {
+      const top = pathHeight + BODY;
+      return !localBlocks(point).some(box => box.material !== 'energy' && capsuleOverlaps(point, box)
+        && box.h < top - .006 && box.h + box.height > point.h + .006);
+    };
+    if (verticalClear(origin) && verticalClear(target)) return target;
+  }
+}
+
+export function shotDirection(player: Fighter, seq: number) {
+  const speed = Math.min(1.4, Math.hypot(player.vx, player.vy) / SPEED);
+  const spread = player.weapon === 'sniper' ? player.ads ? .002 + speed * .016 : .034 + speed * .026
+    : player.ads ? .001 + speed * .007 : .004 + speed * .014;
+  const seed = Math.imul(seq + player.ammo * 129, 1664525);
+  const horizontal = (seed >>> 8 & 65535) / 32767.5 - 1;
+  const vertical = (Math.imul(seed, 1103515245) >>> 10 & 65535) / 32767.5 - 1;
+  const cone = spread + (player.grounded ? 0 : .024);
+  return heading(player.aim + horizontal * cone, player.pitch + vertical * cone);
+}
+
 export function combatRay<T extends Fighter>(origin: Point, dir: Point, range: number, owner: string,
-  players: Iterable<T>, dummy = false): { end: Point; impact?: Impact; target?: T } {
+  players: Iterable<T>, dummy = false, team?: Team): { end: Point; impact?: Impact; target?: T } {
   const surface = raySurface(origin, dir, range);
   let hitRange = surface.range;
   let target: T | undefined;
   for (const player of players) {
-    if (player.id === owner || player.hp <= 0 || (dummy && player.dummy)) continue;
+    if (player.id === owner || player.hp <= 0 || (dummy && player.dummy) || (team && team === player.team)) continue;
     const hit = rayFighter(origin, dir, player);
     if (hit < hitRange) {
       hitRange = hit;
@@ -319,11 +341,11 @@ export function combatRay<T extends Fighter>(origin: Point, dir: Point, range: n
   return { end: offset(origin, dir, hitRange), impact: target ? { material: 'fighter' } : surface.impact, target };
 }
 
-export function gravityPull(player: Pick<Fighter, 'x' | 'y' | 'h' | 'id'>, fields: GravityField[], tick: number) {
+export function gravityPull(player: Pick<Fighter, 'x' | 'y' | 'h' | 'id' | 'team'>, fields: GravityField[], tick: number) {
   let closest = WELL_RADIUS * WELL_RADIUS;
   let pull: GroundPoint | undefined;
   for (const field of fields) {
-    if (field.until <= tick || field.at > tick || field.owner === player.id || player.h < field.h - .34 || player.h > field.h + 2.25) continue;
+    if (field.until <= tick || field.at > tick || field.owner === player.id || (player.team && player.team === field.team) || player.h < field.h - .34 || player.h > field.h + 2.25) continue;
     const dx = field.x - player.x;
     const dy = field.y - player.y;
     const squared = dx * dx + dy * dy;
@@ -343,7 +365,7 @@ export function throwOrb(player: Fighter, tick: number): GravityOrb {
   const source = { x: player.x, y: player.y, h: player.h + 1.39 };
   const launch = raySurface(source, aim, .26, ORB_RADIUS).range;
   return {
-    ...offset(source, aim, Math.max(0, launch - .012)), owner: player.id, at: tick, until: tick + ORB_FUSE,
+    ...offset(source, aim, Math.max(0, launch - .012)), owner: player.id, team: player.team, at: tick, until: tick + ORB_FUSE,
     velocity: { x: aim.x * 13.5 + player.vx * .23, y: aim.y * 13.5 + player.vy * .23, h: aim.h * 13.5 + 3.25 },
   };
 }
@@ -356,8 +378,8 @@ export function advanceOrb(orb: GravityOrb, tick: number): { orb?: GravityOrb; f
   const end = offset(orb, dir, hit.range);
   const normal = hit.impact?.normal;
   if ((normal?.h === 1 && velocity.h < 0) || tick >= orb.until) {
-    const ground = raySurface(end, { x: 0, y: 0, h: -1 }, Math.max(0, end.h));
-    return { field: { ...end, h: Math.max(0, end.h - ground.range), owner: orb.owner, at: tick, until: tick + WELL_TICKS } };
+    const ground = raySurface(end, { x: 0, y: 0, h: -1 }, Math.max(0, end.h - TUNNEL_FLOOR));
+    return { field: { ...end, h: end.h - ground.range, owner: orb.owner, team: orb.team, at: tick, until: tick + WELL_TICKS } };
   }
   if (normal) {
     const into = Math.min(0, velocity.x * normal.x + velocity.y * normal.y + velocity.h * normal.h);
@@ -367,19 +389,32 @@ export function advanceOrb(orb: GravityOrb, tick: number): { orb?: GravityOrb; f
   return { orb: { ...orb, ...end, velocity } };
 }
 
+export function previewOrb(player: Fighter, tick: number) {
+  let orb: GravityOrb | undefined = throwOrb(player, tick);
+  const path: Point[] = [orb];
+  let field: GravityField | undefined;
+  for (let at = tick + 1; orb && at <= tick + ORB_FUSE; at++) {
+    ({ orb, field } = advanceOrb(orb, at));
+    if (orb) path.push(orb);
+  }
+  if (field) path.push(field);
+  return { path, field };
+}
+
 export function reloadProgress(player: Fighter, tick: number) {
   return player.reload > tick ? clamp((tick - player.reloadStart) / (player.reload - player.reloadStart), 0, 1) : 0;
 }
 
 export function stepControls(state: Fighter, input: Input, tick: number, fields: GravityField[]) {
-  const player = { ...state, aim: input.aim, pitch: input.pitch };
+  const player = { ...state, aim: input.aim, pitch: input.pitch, ads: Boolean(input.ads && !state.phaseCast && state.arcUntil <= tick) };
+  const rifle = weapons[player.weapon];
   const phase = player.phaseCast;
   let surged = false;
   let phased: PhaseCast | undefined;
   let arrived: PhaseCast | undefined;
   let orb: GravityOrb | undefined;
   if (player.reload && player.reload <= tick) {
-    player.ammo = MAG;
+    player.ammo = rifle.mag;
     player.reload = player.reloadStart = 0;
   }
   if (input.shift && player.hero === 'volt' && player.shift <= tick) {
@@ -389,22 +424,24 @@ export function stepControls(state: Fighter, input: Input, tick: number, fields:
     surged = true;
     if (player.reload > tick) {
       const progress = reloadProgress(player, tick);
-      player.reloadStart = tick - progress * 43;
-      player.reload = tick + (1 - progress) * 43;
+      const duration = Math.round(rifle.reload * .65);
+      player.reloadStart = tick - progress * duration;
+      player.reload = tick + (1 - progress) * duration;
     }
   }
   const overdrive = player.boost > tick;
   const pull = gravityPull(player, fields, tick);
-  Object.assign(player, walk(player, phase ? neutralInput() : input, SPEED, overdrive, pull));
+  Object.assign(player, walk(player, phase ? neutralInput() : player.ads ? { ...input, sprint: false } : input,
+    SPEED * (player.ads ? .63 : 1), overdrive, pull));
   if (phase && phase.until <= tick) {
-    const end = landing(player, heading(phase.aim), distance(phase.from, phase.end), true);
+    const end = phase.end;
     arrived = { ...phase, from: { x: player.x, y: player.y, h: player.h }, end };
-    Object.assign(player, end, { vx: 0, vy: 0, phaseCast: undefined });
+    Object.assign(player, standing(end), { phaseCast: undefined });
   }
   if (!phase && input.shift && player.hero === 'rift' && player.shift <= tick) {
     const from = { x: player.x, y: player.y, h: player.h };
-    const end = landing(from, heading(input.aim), BLINK_RANGE, true);
-    if (distance(from, end) >= .04) {
+    const end = phaseTarget(state, input.aim, input.pitch);
+    if (end && distance(from, end) >= .04) {
       phased = { from, end, aim: input.aim, until: tick + 14 };
       player.phaseCast = phased;
       player.shift = tick + heroes.rift.shiftTicks;
@@ -420,20 +457,21 @@ export function stepControls(state: Fighter, input: Input, tick: number, fields:
       if (player.hero === 'volt') {
         player.reload = player.reloadStart = 0;
         player.arcUntil = tick + BEAM_TICKS;
-      } else orb = throwOrb(player, tick);
+      } else orb = throwOrb({ ...state, aim: player.aim, pitch: player.pitch }, tick);
     }
   }
   const ready = !phase && !player.phaseCast && player.arcUntil <= tick;
-  const empty = ready && input.fire && !player.reload && !player.ammo;
-  if (ready && !player.reload && player.ammo < MAG && (input.reload || empty)) {
+  const trigger = player.weapon === 'sniper' ? input.firePress : input.fire;
+  const empty = ready && trigger && !player.reload && !player.ammo;
+  if (ready && !player.reload && player.ammo < rifle.mag && (input.reload || empty)) {
     player.reloadStart = tick;
-    player.reload = tick + (overdrive ? 43 : 66);
+    player.reload = tick + (overdrive ? Math.round(rifle.reload * .65) : rifle.reload);
   }
-  const fired = ready && input.fire && player.ammo > 0 && !player.reload && player.nextShot <= tick;
+  const fired = Boolean(ready && trigger && player.ammo > 0 && !player.reload && player.nextShot <= tick);
   if (fired) {
     player.ammo--;
     player.guard = 0;
-    player.nextShot = tick + (overdrive ? 6 : 8);
+    player.nextShot = tick + (overdrive ? Math.ceil(rifle.cadence * .75) : rifle.cadence);
   }
   return { player, fired, empty, surged, phased, arrived, orb };
 }
