@@ -1,19 +1,16 @@
 import {
   BEAM_INTERVAL, BEAM_RANGE, BEAM_TICKS, HP, KILL_GOAL, TEAM_GOAL, MATCH_TICKS, RESPAWN_TICKS, SPAWN_GUARD, TICK_RATE,
-  advanceOrb, combatRay, distance, eyes, fighterEyes, gravityPull, heading, neutralInput, routes, shotDirection, spawns, standing, stepControls, visible, walk, weapons,
+  advanceOrb, combatRay, distance, eyes, fighterEyes, gravityPull, heading, neutralInput, shotDirection, standing, stepControls, visible, walk, weapons,
   type Effect, type Fighter, type GravityField, type GravityOrb, type Hero, type Weapon, type Input, type Mode, type Phase, type Point,
   type RoomState, type Telegraph,
 } from '../shared/game.js';
-import { ROOM_CAP, soloSpawn, teamSpawns, type Team } from '../shared/switchyard.js';
+import { defaultMap, maps, type MapId } from '../shared/maps.js';
+import { ROOM_CAP, type Team } from '../shared/switchyard.js';
 
 const teams = ['blue', 'red'] as const;
 const teamName = { blue: 'Blue', red: 'Red' };
 
 type Player = Fighter & { input: Input; queue: Input[]; received: number; inputAt: number; route?: number; waypoint: number; teamRoute?: Point[] };
-
-const teamPath: Point[] = [{ x: -14.08, y: 15, h: 0 }, { x: -11, y: 15, h: 0 }, { x: -11, y: 19.5, h: 0 },
-  { x: 2, y: 20, h: 0 }, { x: 12, y: 22.9, h: 0 }, { x: 20.5, y: 26.94, h: 0 }, { x: 28.8, y: 26.94, h: 0 },
-  { x: 37, y: 23.3, h: 0 }, { x: 45, y: 22, h: 0 }, { x: 56, y: 20, h: 0 }];
 
 function makePlayer(id: string, name: string, hero: Hero, route?: number, weapon: Weapon = 'carbine'): Player {
   return {
@@ -39,7 +36,7 @@ export class Room {
   private fields: GravityField[] = [];
   private beams: Telegraph[] = [];
 
-  constructor(public readonly code: string, public host: string) {}
+  constructor(public readonly code: string, public host: string, public map: MapId = defaultMap) {}
 
   get humans() { return [...this.players.values()].filter(player => !player.dummy); }
 
@@ -123,7 +120,7 @@ export class Room {
         }
       }
     }
-    if (this.mode === 'practice') routes.forEach((_, index) => {
+    if (this.mode === 'practice') maps[this.map].routes.forEach((_, index) => {
       const bot = makePlayer(`bot-${index}`, `Sentinel ${index + 1}`, 'volt', index);
       this.players.set(bot.id, bot);
     });
@@ -174,10 +171,11 @@ export class Room {
   }
 
   private spawn(player: Player) {
+    const { routes, soloSpawn, teamSpawns, spawns, teamRoute } = maps[this.map];
     const opponents = [...this.players.values()].filter(other => other !== player && other.hp > 0);
     const rank = (point: Point) => opponents.reduce((closest, other) =>
       Math.min(closest, distance(point, other) - (player.team && other.team === player.team ? 1.2
-        : visible(eyes(point), eyes(other)) ? 12 : 0)), 120);
+        : visible(eyes(point), eyes(other), this.map) ? 12 : 0)), 120);
     const point = player.route !== undefined && this.mode === 'practice' ? { ...routes[player.route][0], aim: Math.PI }
       : this.mode === 'practice' ? soloSpawn : [...(this.mode === 'teams' && player.team ? teamSpawns[player.team] : spawns)].sort((a, b) => rank(b) - rank(a))[0];
     Object.assign(player, standing(point), {
@@ -189,10 +187,7 @@ export class Room {
     player.ack = player.received;
     player.input = { ...neutralInput(player.ack), aim: player.aim };
     player.queue = [];
-    if (this.mode === 'teams' && player.dummy) {
-      const path = [{ x: -14.08, y: point.y, h: 0 }, ...teamPath, ...teamPath.slice(1, -1).reverse(), teamPath[0]];
-      player.teamRoute = player.team === 'red' ? path.map(node => ({ ...node, x: 58 - node.x })) : path;
-    }
+    if (this.mode === 'teams' && player.dummy) player.teamRoute = teamRoute(point, player.team ?? 'blue');
     this.fx('spawn', player.id, player);
   }
 
@@ -221,7 +216,7 @@ export class Room {
   private shot(player: Player) {
     const origin = fighterEyes(player);
     const hit = combatRay(origin, shotDirection(player, player.ack), weapons[player.weapon].range, player.id, this.players.values(),
-      player.dummy && this.mode !== 'teams', this.mode === 'teams' ? player.team : undefined);
+      player.dummy && this.mode !== 'teams', this.mode === 'teams' ? player.team : undefined, this.map);
     if (player.dummy) player.nextShot = this.tick + 88;
     player.lastShot = this.tick;
     this.fx('shot', player.id, origin, { end: hit.end, impact: hit.impact, input: player.ack, weapon: player.weapon });
@@ -231,15 +226,15 @@ export class Room {
   private bot(player: Player, route: Point[]) {
     const human = this.mode === 'teams'
       ? [...this.players.values()].filter(other => other.team !== player.team && other.hp > 0 && distance(player, other) < 28
-        && visible(eyes(player), eyes(other))).sort((a, b) => distance(player, a) - distance(player, b))[0]
+        && visible(eyes(player), eyes(other), this.map)).sort((a, b) => distance(player, a) - distance(player, b))[0]
       : this.humans[0];
-    const spotsPlayer = human && human.hp > 0 && distance(player, human) < (this.mode === 'teams' ? 28 : 17) && visible(eyes(player), eyes(human));
+    const spotsPlayer = human && human.hp > 0 && distance(player, human) < (this.mode === 'teams' ? 28 : 17) && visible(eyes(player), eyes(human), this.map);
     const waypoint = route[player.waypoint];
     const bearing = Math.atan2(waypoint.y - player.y, waypoint.x - player.x);
     if (distance(player, waypoint) < .48) player.waypoint = (player.waypoint + 1) % route.length;
     const speed = spotsPlayer ? 1.65 : 3.2;
     Object.assign(player, walk(player, { ...neutralInput(), x: Math.cos(bearing), y: Math.sin(bearing) }, speed,
-      false, gravityPull(player, this.fields, this.tick)));
+      false, gravityPull(player, this.fields, this.tick), this.map));
     if (!spotsPlayer) {
       player.aim = bearing;
       player.pitch = 0;
@@ -257,7 +252,7 @@ export class Room {
       return false;
     }
     if (player.route !== undefined) {
-      return this.bot(player, player.teamRoute ?? routes[player.route]);
+      return this.bot(player, player.teamRoute ?? maps[this.map].routes[player.route]);
     }
     const next = player.queue.shift();
     const input = next ?? (this.tick - player.inputAt < 15
@@ -267,7 +262,7 @@ export class Room {
       player.ack = next.seq;
       player.input = next;
     }
-    const controls = stepControls({ ...player, team: this.mode === 'teams' ? player.team : undefined }, input, this.tick, this.fields);
+    const controls = stepControls({ ...player, team: this.mode === 'teams' ? player.team : undefined }, input, this.tick, this.fields, this.map);
     controls.player.team = player.team;
     Object.assign(player, controls.player);
     if (controls.surged) this.fx('surge', player.id, player);
@@ -297,7 +292,7 @@ export class Room {
       if (!player.hp || player.arcUntil <= this.tick) continue;
       const source = fighterEyes(player);
       const hit = combatRay(source, heading(player.aim, player.pitch), BEAM_RANGE, player.id, this.players.values(), false,
-        this.mode === 'teams' ? player.team : undefined);
+        this.mode === 'teams' ? player.team : undefined, this.map);
       const start = player.arcUntil - BEAM_TICKS;
       this.beams.push({ ...source, kind: 'arc', owner: player.id, at: start, until: player.arcUntil, end: hit.end, impact: hit.impact });
       if ((this.tick - start) % BEAM_INTERVAL === 0) arcs.push({ player, hit });
@@ -310,7 +305,7 @@ export class Room {
     for (let index = this.orbs.length - 1; index >= 0; index--) {
       const orb = this.orbs[index];
       if (orb.at === this.tick) continue;
-      const result = advanceOrb(orb, this.tick);
+      const result = advanceOrb(orb, this.tick, this.map);
       if (result.orb) this.orbs[index] = result.orb;
       if (result.field) {
         this.orbs.splice(index, 1);
@@ -329,7 +324,7 @@ export class Room {
       tells.push({ ...cast.from, kind: 'phase', at: cast.until - 14, owner: player.id, end: cast.end, until: cast.until });
     }
     return {
-      code: this.code, host: this.host, mode: this.mode, phase: this.phase, tick: this.tick, ends: this.ends,
+      code: this.code, host: this.host, map: this.map, mode: this.mode, phase: this.phase, tick: this.tick, ends: this.ends,
       players: [...this.players.values()].map(({ input, queue, received, inputAt, route, waypoint, teamRoute, ...fighter }) =>
         this.mode === 'teams' || this.phase === 'lobby' ? fighter : { ...fighter, team: undefined }),
       tells, orbs: this.orbs, fields: this.fields, effects: this.effects, winners: this.winners, scores: { ...this.scores },

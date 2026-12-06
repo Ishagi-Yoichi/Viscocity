@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { STEP, clamp, type Hero, type Input } from '../shared/game.js';
+import { isMapId } from '../shared/maps.js';
 import { ROOM_CAP } from '../shared/switchyard.js';
 import { Room } from './room.js';
 
@@ -12,7 +13,7 @@ const webRoot = resolve('dist/client');
 const rooms = new Map<string, Room>();
 const contentTypes: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
+  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp',
 };
 const server = createServer((req, res) => {
   try {
@@ -90,7 +91,7 @@ function message(session: Session, packet: Record<string, unknown>) {
       }
       room = existing;
     } else {
-      room = new Room(codeForRoom(), session.id);
+      room = new Room(codeForRoom(), session.id, isMapId(packet.map) ? packet.map : undefined);
       rooms.set(room.code, room);
     }
     leave(session);
@@ -125,6 +126,7 @@ function message(session: Session, packet: Record<string, unknown>) {
     return;
   }
   if (room.host !== session.id) return;
+  if (packet.type === 'map' && room.phase === 'lobby' && isMapId(packet.map)) room.map = packet.map;
   if (packet.type === 'start' && (room.phase === 'lobby' || room.phase === 'results')) {
     const mode = packet.mode === 'teams' || packet.mode === 'ffa' || packet.mode === 'practice' ? packet.mode : undefined;
     if (mode === 'practice' && room.humans.length > 1) return error('Solo Hunt requires one player.');

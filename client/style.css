@@ -104,6 +104,7 @@ button:disabled { cursor: default; opacity: .56; }
   text-shadow: 0 2px 30px #0b0d10bd;
 }
 .menu h1 span { color: var(--amber); }
+.menu h1 b { font-weight: inherit; }
 .menu-copy { color: #e1ddd0; font-size: 15px; max-width: 300px; line-height: 1.5; margin: 0; }
 .showcase {
   position: absolute;
@@ -270,6 +271,26 @@ input::placeholder { color: #a8aca9; }
 .notice { color: #ffdbb1; font-size: 12px; line-height: 1.35; margin: 8px 0 0; overflow-wrap: anywhere; }
 .notice:empty { display: none; }
 .deployment { display: flex; flex-direction: column; align-items: stretch; }
+.map-select { margin: 0 0 12px; }
+.map-select h3 { margin: 0 0 6px; }
+.map-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.map-option {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  overflow: hidden;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  background: #181e1e;
+  color: #ede6d5;
+  text-align: left;
+}
+.map-option img { display: block; width: 100%; height: clamp(36px, 5.8vw, 66px); object-fit: cover; background: #283432; }
+.map-option span { padding: 5px 6px; font: 720 12px / 1.2 var(--display); overflow-wrap: anywhere; }
+.map-option:hover:enabled { border-color: #e3c18c; }
+.map-option[aria-pressed=true] { border-color: var(--amber); color: var(--amber); background: #33291c; }
+.map-option:disabled[aria-pressed=true] { opacity: 1; }
 #deploy-mode { font: 750 clamp(17px, 1.85vw, 25px) / 1.15 var(--display); color: #f1e8d8; }
 #deploy-copy { color: #cac6b9; font-size: 12px; margin: 4px 0 10px; }
 .deployment .primary {
