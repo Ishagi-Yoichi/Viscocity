@@ -413,3 +413,35 @@ test('Team Battleground can start and rematch with one human and seven bots', ()
   assert.equal(state.players.length, ROOM_CAP);
   assert.deepEqual(state.scores, { blue: 0, red: 0 });
 });
+
+test('Greenreach uses its own collision, spawns, and elevated patrols alongside Switchyard', () => {
+  const yard = new Room('YARD00', 'pilot');
+  const forest = new Room('FOREST', 'pilot', 'greenreach');
+  for (const room of [yard, forest]) {
+    room.add('pilot', 'Pilot', 'rift');
+    room.start();
+  }
+  assert.equal(yard.state().map, 'switchyard');
+  assert.equal(forest.state().map, 'greenreach');
+  assert.notEqual(forest.humans[0].x, yard.humans[0].x);
+  const cargo = { x: 23, y: 21, h: 1.59 };
+  near(rayLimit(cargo, east, 7, yard.map), 1);
+  near(rayLimit(cargo, east, 7, forest.map), 7);
+  near(rayLimit({ x: 8, y: 8, h: 1.59 }, east, 7, forest.map), 3);
+
+  forest.humans[0].x = -19;
+  let crossedCreek = false;
+  let reachedLookout = false;
+  let wadedCreek = false;
+  for (let tick = 0; tick < 2100; tick++) {
+    forest.step();
+    const [crossing, lookout, creek] = ['bot-0', 'bot-1', 'bot-2'].map(id => forest.players.get(id));
+    crossedCreek ||= crossing.x > 27 && crossing.x < 31 && Math.abs(crossing.h - .16) < .015;
+    reachedLookout ||= lookout.x > 48 && lookout.x < 59 && Math.abs(lookout.h - 2.8) < .015;
+    wadedCreek ||= creek.x > 25 && creek.x < 33 && Math.abs(creek.h + .6) < .015;
+  }
+  assert.ok(crossedCreek && reachedLookout && wadedCreek);
+  forest.finish();
+  forest.start();
+  assert.equal(forest.state().map, 'greenreach');
+});

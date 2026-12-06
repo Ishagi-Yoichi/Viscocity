@@ -6,7 +6,8 @@ import { AudioRack } from './audio.js';
 import { abilityIcon, portrait, speaker } from './icons.js';
 import { Renderer } from './renderer.js';
 import { Radar } from './radar.js';
-import { ROOM_CAP, sectorName } from '../shared/switchyard.js';
+import { defaultMap, isMapId, mapIds, maps, type MapId } from '../shared/maps.js';
+import { ROOM_CAP } from '../shared/switchyard.js';
 
 const node = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = node<HTMLCanvasElement>('view');
@@ -60,6 +61,8 @@ let playStarted = false;
 
 const stored = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
 const remember = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* Storage is optional. */ } };
+const savedMap = stored('crossline-map');
+let selectedMap = isMapId(savedMap) ? savedMap : defaultMap;
 const text = (element: HTMLElement, value: string) => { if (element.textContent !== value) element.textContent = value; };
 const show = (id: string, visible: boolean) => { node(id).hidden = !visible; };
 const self = (room = state) => room?.players.find(player => player.id === clientId);
@@ -129,6 +132,53 @@ function release() {
   if (socket?.readyState === WebSocket.OPEN && inMatch()) send({ type: 'input', ...neutralInput(++sequence), aim: yaw, pitch });
 }
 
+const mapOptions = node('map-options');
+for (const map of mapIds) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'map-option';
+  button.dataset.map = map;
+  const thumbnail = document.createElement('img');
+  thumbnail.src = `${import.meta.env.BASE_URL}maps/${map}.webp`;
+  thumbnail.alt = '';
+  thumbnail.width = 512;
+  thumbnail.height = 256;
+  const label = document.createElement('span');
+  label.textContent = maps[map].name;
+  button.append(thumbnail, label);
+  button.addEventListener('click', () => {
+    if (state && (state.phase !== 'lobby' || state.host !== clientId || !send({ type: 'map', map }))) return;
+    selectedMap = map;
+    remember('crossline-map', map);
+    if (!state) refreshView();
+  });
+  mapOptions.append(button);
+}
+
+function paintMap() {
+  const map = state?.map ?? selectedMap;
+  const info = maps[map];
+  const canSelect = !state || state.host === clientId;
+  text(node('map-heading'), canSelect ? 'Select map' : 'Host selects map');
+  for (const button of mapOptions.querySelectorAll('button')) {
+    const pressed = String(button.dataset.map === map);
+    if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
+    button.disabled = !canSelect;
+  }
+  text(node('map-location'), info.location);
+  text(node('map-title-first'), info.title[0].toUpperCase());
+  text(node('map-title-last'), info.title[1].toUpperCase());
+  text(node('map-copy'), info.copy);
+  text(node('pause-map'), info.name);
+  text(node('result-map'), info.name);
+  const announcement = `First-person view of ${info.name}`;
+  if (canvas.getAttribute('aria-label') !== announcement) canvas.setAttribute('aria-label', announcement);
+  const title = `Crossline — ${info.name}`;
+  if (document.title !== title) document.title = title;
+  renderer?.setMap(map);
+  radar.setMap(map);
+}
+
 function refreshView() {
   const live = inMatch();
   const results = state?.phase === 'results';
@@ -138,6 +188,7 @@ function refreshView() {
   show('entry', !state); show('room', !!state); show('practice', !state); show('start', !!state);
   show('room-size', !!state);
   show('team-deploy', menu && Boolean(state?.host === clientId));
+  paintMap();
   node('interface').classList.toggle('paused', live && !locked());
   if (live && !locked()) {
     text(node('pause-title'), playStarted ? 'Ready to continue?' : 'Ready to deploy?');
@@ -274,7 +325,7 @@ function create(solo: boolean) {
   remember('crossline-name', nickname.value.trim());
   inform('');
   soloRequested = solo;
-  if (send({ type: 'create', name: nickname.value, hero: selected, weapon }) && solo) capture();
+  if (send({ type: 'create', name: nickname.value, hero: selected, weapon, map: selectedMap }) && solo) capture();
 }
 node('practice').addEventListener('click', () => create(true));
 node('create').addEventListener('click', () => create(false));
@@ -367,6 +418,7 @@ function matchEffect(effect: Effect, players: Fighter[], player: Fighter | undef
 }
 
 function snapshot(room: RoomState) {
+  if (!isMapId(room.map)) room.map = defaultMap;
   const now = performance.now();
   const previous = state;
   const player = self(room);
@@ -397,7 +449,7 @@ function snapshot(room: RoomState) {
   if (player) {
     pending = room.phase === 'live' && player.hp ? pending.filter(input => input.seq > player.ack) : [];
     for (const input of pending) {
-      const next = stepControls(prediction!, input, ++predictionTick, room.fields);
+      const next = stepControls(prediction!, input, ++predictionTick, room.fields, room.map);
       prediction = next.player;
       if (next.orb) predictedOrb = next.orb;
     }
@@ -539,14 +591,14 @@ function inputTick(now: number) {
   socket.send(JSON.stringify({ type: 'input', ...input }));
   pending.push(input);
   const tick = ++predictionTick;
-  const next = stepControls(player, input, tick, state.fields);
+  const next = stepControls(player, input, tick, state.fields, state.map);
   prediction = next.player;
   if (next.orb) predictedOrb = next.orb;
   if (next.fired) {
     predictedShots.add(input.seq);
     localShot(now, player.weapon);
     const origin = fighterEyes(next.player);
-    const hit = combatRay(origin, shotDirection(next.player, input.seq), weapons[player.weapon].range, clientId, state.players, false, player.team);
+    const hit = combatRay(origin, shotDirection(next.player, input.seq), weapons[player.weapon].range, clientId, state.players, false, player.team, state.map);
     renderer?.previewShot(origin, hit.end, input.seq, now);
   }
   if (next.empty) audio.empty();
@@ -554,7 +606,7 @@ function inputTick(now: number) {
     const surge = next.player.boost > tick;
     if ((Math.floor(next.player.stride) > Math.floor(player.stride) && now - lastFootstep > 100) || next.player.recovery === 8) {
       const ground = { x: next.player.x, y: next.player.y, h: next.player.h + .04 };
-      const surface = raySurface(ground, { x: 0, y: 0, h: -1 }, .18).impact?.material;
+      const surface = raySurface(ground, { x: 0, y: 0, h: -1 }, .18, 0, false, state.map).impact?.material;
       audio.footstep(surface, surge, next.player.recovery === 8);
       lastFootstep = now;
     }
@@ -580,7 +632,7 @@ function visualAbilities(room: RoomState, player: Fighter, tick: number, opponen
   }
   if (player.hp && player.arcUntil > tick) {
     const source = fighterEyes(player);
-    const hit = combatRay(source, heading(yaw, aimPitch()), BEAM_RANGE, player.id, opponents, false, player.team);
+    const hit = combatRay(source, heading(yaw, aimPitch()), BEAM_RANGE, player.id, opponents, false, player.team, room.map);
     tells.push({ ...source, kind: 'arc', owner: player.id, at: player.arcUntil - BEAM_TICKS, until: player.arcUntil, end: hit.end, impact: hit.impact });
   }
   const orbs = [...room.orbs];
@@ -590,7 +642,7 @@ function visualAbilities(room: RoomState, player: Fighter, tick: number, opponen
   for (const launch of orbs) {
     let orb: GravityOrb | undefined = launch;
     for (let at = Math.max(room.tick, launch.at) + 1; orb && at <= Math.min(Math.floor(tick), room.tick + 9); at++) {
-      const result = advanceOrb(orb, at);
+      const result = advanceOrb(orb, at, room.map);
       orb = result.orb;
       if (result.field) fields.push(result.field);
     }
@@ -642,7 +694,7 @@ function updateHud(room: RoomState, player: Fighter, tick: number, now: number) 
   text(node('score'), practice ? `${player.kills} ELIMS` : team ? `${room.scores.blue} – ${room.scores.red}` : `${player.kills} / ${KILL_GOAL}`);
   text(node('clock'), practice ? `${room.players.filter(item => item.dummy && item.hp > 0).length} SENTINELS ACTIVE` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`);
   text(node('objective'), practice ? 'Track the sentinels' : team ? 'Alpha / Bravo · First to 25' : 'First to 15 eliminations');
-  text(node('sector'), sectorName(player));
+  text(node('sector'), maps[room.map].sectorName(player));
   const bearing = ((yaw * 180 / Math.PI + 90) % 360 + 360) % 360;
   const directions = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
   const index = Math.round(bearing / 45) % 8;
@@ -740,11 +792,11 @@ function frame(now: number) {
     const pov = { ...player, aim: yaw, pitch: aimPitch() };
     let preview;
     if (alive && locked() && cast?.slot === 'shift') {
-      const target = phaseTarget(pov, pov.aim, pov.pitch);
+      const target = phaseTarget(pov, pov.aim, pov.pitch, room.map);
       if (target) preview = { target, path: [], well: false };
     }
     if (alive && locked() && cast?.slot === 'ability') {
-      const { field, path } = previewOrb(pov, Math.floor(tick));
+      const { field, path } = previewOrb(pov, Math.floor(tick), room.map);
       if (field) preview = { target: field, path, well: true };
     }
     radar.draw(now, tick, pov, opponents, room.fields);

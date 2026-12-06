@@ -97,7 +97,7 @@ function texture(kind: Surface) {
   return map;
 }
 
-function instances(scene: T.Scene, material: T.Material, parts: Part[], casts = false, shape: T.BufferGeometry = unit) {
+function instances(scene: T.Object3D, material: T.Material, parts: Part[], casts = false, shape: T.BufferGeometry = unit) {
   if (!parts.length) return;
   const mesh = new T.InstancedMesh(shape, material, parts.length);
   for (const [index, part] of parts.entries()) {
@@ -117,7 +117,7 @@ function part(block: Block, tint?: string): Part {
   return { x: block.x + block.w / 2, y: block.y + block.d / 2, h: block.h + block.height / 2, w: block.w, d: block.d, height: block.height, tint: tint ?? block.tint };
 }
 
-function tiledConcrete(scene: T.Scene, material: T.Material, pieces: Part[]) {
+function tiledConcrete(scene: T.Object3D, material: T.Material, pieces: Part[]) {
   const geometry = pieces.map(piece => {
     const box = new T.BoxGeometry(piece.w, piece.height, piece.d).translate(piece.x, piece.h, piece.y);
     const uv = box.getAttribute('uv');
@@ -137,7 +137,7 @@ function tiledConcrete(scene: T.Scene, material: T.Material, pieces: Part[]) {
   for (const piece of geometry) piece.dispose();
 }
 
-function sign(scene: T.Scene, title: string, subtitle: string, x: number, y: number, h: number, angle: number, width: number, cargo = false, accent = '#e3bd66') {
+function sign(scene: T.Object3D, title: string, subtitle: string, x: number, y: number, h: number, angle: number, width: number, cargo = false, accent = '#e3bd66') {
   const plate = document.createElement('canvas');
   plate.width = 512;
   plate.height = 128;
@@ -158,7 +158,7 @@ function sign(scene: T.Scene, title: string, subtitle: string, x: number, y: num
   scene.add(mesh);
 }
 
-export function buildMap(scene: T.Scene) {
+export function buildMap(scene: T.Object3D) {
   const floor = texture('floor');
   const concrete = texture('concrete');
   const metal = texture('metal');
@@ -409,7 +409,7 @@ export class WarehouseAtmosphere {
     `,
   });
 
-  constructor(scene: T.Scene) {
+  constructor(scene: T.Object3D) {
     const direction = sunDirection.clone().negate();
     for (const x of [17.4, 19.9, 22.4, 27.4, 31.1, 34.8, 38.5]) {
       const origin = new T.Vector3(x, 6.65, 28.98);
@@ -453,12 +453,12 @@ export class WarehouseAtmosphere {
 
 export const skyHorizon = '#bda58a';
 
-export function buildSky(scene: T.Scene) {
+export function buildSky(scene: T.Object3D, horizonColor = skyHorizon, zenithColor = '#6b8291') {
   const dome = new T.SphereGeometry(1500, 40, 24);
   const points = dome.getAttribute('position');
   const shades = new Float32Array(points.count * 3);
-  const horizon = color(skyHorizon);
-  const zenith = color('#6b8291');
+  const horizon = color(horizonColor);
+  const zenith = color(zenithColor);
   const shade = new T.Color();
   for (let i = 0; i < points.count; i++) {
     shade.copy(horizon).lerp(zenith, Math.min(1, Math.max(0, points.getY(i) / 580)));

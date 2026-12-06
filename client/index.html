@@ -21,9 +21,9 @@
     <section id="menu" class="menu" aria-label="Play Crossline">
       <div class="menu-hero">
         <div class="map-title">
-          <div class="location"><i></i> CENTRAL FREIGHT TERMINAL</div>
-          <h1>SWITCH<span>YARD</span></h1>
-          <p class="menu-copy">Sweep the depot solo or open a private room for Free-for-All and 4v4.</p>
+          <div class="location"><i></i><span id="map-location">Central Freight Terminal</span></div>
+          <h1><b id="map-title-first">SWITCH</b><span id="map-title-last">YARD</span></h1>
+          <p id="map-copy" class="menu-copy">Sweep the depot solo or open a private room for Free-for-All and 4v4.</p>
         </div>
         <div class="showcase" aria-hidden="true">
           <span class="label">Selected operator</span>
@@ -58,6 +58,10 @@
         </section>
         <section class="panel deployment" aria-labelledby="deploy-heading">
           <div class="panel-heading"><h2 id="deploy-heading">Deployment</h2></div>
+          <div class="map-select" role="group" aria-labelledby="map-heading">
+            <h3 class="label" id="map-heading">Select map</h3>
+            <div id="map-options" class="map-options"></div>
+          </div>
           <strong id="deploy-mode">Roam &amp; Hunt</strong>
           <p id="deploy-copy">Solo hunt with three sentinels.</p>
           <button class="primary" id="practice">Quick Deploy <span aria-hidden="true">↗</span></button>
@@ -98,10 +102,10 @@
       <button class="pause-key" id="pause"><kbd>ESC</kbd> Menu</button>
     </section>
     <section id="pause-panel" class="center-overlay" hidden>
-      <div class="overlay-panel"><span class="location"><i></i> SWITCHYARD</span><h2 id="pause-title">Ready to deploy?</h2><p id="pause-copy">Click to capture the mouse. Press Escape to release it.</p><div class="main-actions"><button class="primary" id="resume">Deploy ↗</button><button class="secondary" id="end-match">End Hunt</button></div></div>
+      <div class="overlay-panel"><span class="location"><i></i><span id="pause-map">Switchyard</span></span><h2 id="pause-title">Ready to deploy?</h2><p id="pause-copy">Click to capture the mouse. Press Escape to release it.</p><div class="main-actions"><button class="primary" id="resume">Deploy ↗</button><button class="secondary" id="end-match">End Hunt</button></div></div>
     </section>
     <section id="results" class="center-overlay" hidden>
-      <div class="overlay-panel"><span class="location"><i></i> SWITCHYARD</span><h2 id="result-title"></h2><div id="result-players" class="roster"></div>
+      <div class="overlay-panel"><span class="location"><i></i><span id="result-map">Switchyard</span></span><h2 id="result-title"></h2><div id="result-players" class="roster"></div>
         <div class="main-actions"><button class="primary" id="rematch">Run Again ↗</button><button class="secondary" id="back-room">Back to Room</button><button class="secondary" id="leave-result">Leave Room</button></div>
       </div>
     </section>

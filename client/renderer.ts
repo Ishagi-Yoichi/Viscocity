@@ -1,8 +1,10 @@
 import * as T from 'three';
 import { SPEED, WELL_RADIUS, weapons, fighterEyes, heading, type Effect, type Fighter, type Hero, type Point } from '../shared/game.js';
+import { defaultMap, type MapId } from '../shared/maps.js';
 import { tunnelLamps } from '../shared/switchyard.js';
 import { Carbine } from './carbine.js';
 import { CombatEffects, type CombatVisuals } from './combat-effects.js';
+import { buildForest, forestHorizon, forestSun } from './greenreach.js';
 import { Operator } from './operator.js';
 import { buildMap, buildSky, skyHorizon, sunDirection, WarehouseAtmosphere } from './switchyard.js';
 
@@ -11,7 +13,10 @@ const profiles = [
   { ratio: 1, shadow: 1024, warm: 3.3, ambient: 1.55, fill: .74, flash: 7.5, sparks: 8 },
   { ratio: 1.5, shadow: 2048, warm: 3.5, ambient: 1.56, fill: .79, flash: 12, sparks: 13 },
 ];
-const showcasePose = { x: 20.96, y: 25.76, h: .024, grounded: true, hp: 100, aim: Math.PI - .78, pitch: -.14 };
+const showcases = {
+  switchyard: { pose: { x: 20.96, y: 25.76, h: .024, aim: Math.PI - .78 }, camera: [17.62, .96, 25.92], target: [25, .08, 22.64], light: [19.2, 2.65, 26.8] },
+  greenreach: { pose: { x: 16.5, y: 18.7, h: .024, aim: Math.PI - .31 }, camera: [12.4, 1.15, 17.55], target: [34, 1.75, 15.2], light: [14.1, 3, 17.2] },
+} as const;
 type ViewMotion = { speed: number; side: number; tick: number; surge: boolean; arc: boolean; firing: boolean; reload: number; visible: boolean; ads: boolean; preview?: { path: Point[]; target: Point; well: boolean } };
 
 export class Renderer {
@@ -19,7 +24,11 @@ export class Renderer {
   private scene = new T.Scene();
   private weaponScene = new T.Scene();
   private camera = new T.PerspectiveCamera(67, 1, .055, 2500);
+  private map: MapId = defaultMap;
+  private yard = new T.Group();
+  private forest?: T.Group;
   private sky: ReturnType<typeof buildSky>;
+  private forestSky?: ReturnType<typeof buildSky>;
   private adsBlend = 0;
   private targetRing = new T.Mesh(new T.RingGeometry(.94, 1, 64).rotateX(-Math.PI / 2),
     new T.MeshBasicMaterial({ color: '#cf9eff', transparent: true, opacity: .85, side: T.DoubleSide, depthWrite: false }));
@@ -72,19 +81,20 @@ export class Renderer {
     shadow.bias = -.0002;
     this.fill.position.set(25, 14, -19);
     this.scene.add(this.ambient, this.flashLight, this.sun, this.sun.target, this.fill, ...this.tunnelLights);
-    this.sky = buildSky(this.scene);
+    this.sky = buildSky(this.yard);
     this.aimPath.geometry.setAttribute('position', new T.BufferAttribute(new Float32Array(96 * 3), 3));
     this.aimPath.geometry.setAttribute('lineDistance', new T.BufferAttribute(new Float32Array(96), 1));
     this.targetRing.visible = this.aimPath.visible = false;
     this.aimPath.frustumCulled = false;
     this.scene.add(this.targetRing, this.aimPath);
-    buildMap(this.scene);
-    this.atmosphere = new WarehouseAtmosphere(this.scene);
+    buildMap(this.yard);
+    this.atmosphere = new WarehouseAtmosphere(this.yard);
+    this.scene.add(this.yard);
     const outline = new T.Mesh(new T.RingGeometry(.75, .758, 64).rotateX(-Math.PI / 2),
       new T.MeshBasicMaterial({ color: '#edd9a4', transparent: true, opacity: .7, depthWrite: false }));
     const marks = new T.Mesh(new T.RingGeometry(.81, .827, 32, 1, .36, Math.PI * .56).rotateX(-Math.PI / 2),
       new T.MeshBasicMaterial({ color: '#edd9a4', transparent: true, opacity: .47, depthWrite: false }));
-    this.stage.position.set(showcasePose.x, .028, showcasePose.y);
+    this.stage.position.set(showcases.switchyard.pose.x, .028, showcases.switchyard.pose.y);
     this.stage.add(outline, marks);
     this.stage.visible = false;
     this.stageLight.position.set(19.2, 2.65, 26.8);
@@ -120,6 +130,30 @@ export class Renderer {
 
   selectOperator(hero: Hero) { this.showcaseRole = hero; }
 
+  setMap(map: MapId) {
+    if (map === this.map) return;
+    const forest = map === 'greenreach';
+    if (forest && !this.forest) {
+      this.forest = new T.Group();
+      buildForest(this.forest);
+      this.forestSky = buildSky(this.forest, forestHorizon, '#81a8b1');
+      this.scene.add(this.forest);
+    }
+    this.map = map;
+    this.yard.visible = !forest;
+    if (this.forest) this.forest.visible = forest;
+    this.scene.background = new T.Color(forest ? forestHorizon : skyHorizon);
+    this.sun.position.copy(this.sun.target.position).addScaledVector(forest ? forestSun : sunDirection, 100);
+    this.sun.color.set(forest ? '#ffe5b2' : '#ffce8e');
+    this.ambient.color.set(forest ? '#d7ede0' : '#dadce1');
+    this.ambient.groundColor.set(forest ? '#718568' : '#b5a084');
+    this.fill.color.set(forest ? '#b8dfc9' : '#bad8f4');
+    const { pose, light } = showcases[map];
+    this.stage.position.set(pose.x, pose.h + .004, pose.y);
+    this.stageLight.position.set(light[0], light[1], light[2]);
+    this.output.shadowMap.needsUpdate = true;
+  }
+
   private poseShowcase(show: boolean, now: number, dt: number) {
     if (show !== this.showcaseVisible) {
       this.output.shadowMap.needsUpdate = true;
@@ -136,7 +170,8 @@ export class Renderer {
       this.output.shadowMap.needsUpdate = true;
     }
     const motionTime = this.reducedMotion.matches ? 0 : now;
-    this.showcase.pose({ ...showcasePose, aim: showcasePose.aim + Math.sin(motionTime * .00064) * .07 }, motionTime, dt);
+    const pose = showcases[this.map].pose;
+    this.showcase.pose({ ...pose, grounded: true, hp: 100, pitch: -.14, aim: pose.aim + Math.sin(motionTime * .00064) * .07 }, motionTime, dt);
     this.showcase.castShadow(this.quality > 0);
   }
 
@@ -216,7 +251,8 @@ export class Renderer {
     this.last = now;
     const profile = profiles[this.quality];
     this.poseShowcase(!pov && this.canvas.clientWidth >= 850 && this.canvas.clientHeight >= 660, now, dt);
-    this.atmosphere.pose(now);
+    const forest = this.map === 'greenreach';
+    if (!forest) this.atmosphere.pose(now);
     this.hasPOV = Boolean(pov);
     const ease = 1 - Math.exp(-dt / 72);
     const reduced = this.reducedMotion.matches;
@@ -244,14 +280,15 @@ export class Renderer {
       this.camera.rotateZ(this.viewRoll * (1 - this.adsBlend));
     } else {
       const orbit = reduced ? 0 : Math.sin(now * .00021);
-      this.camera.position.set(17.62 + orbit * .14, .96 + orbit * .038, 25.92 + orbit * .16);
-      this.camera.lookAt(25, .08, 22.64);
+      const { camera, target } = showcases[this.map];
+      this.camera.position.set(camera[0] + orbit * .14, camera[1] + orbit * .038, camera[2] + orbit * .16);
+      this.camera.lookAt(target[0], target[1], target[2]);
       this.previousAim = undefined;
       this.viewRoll = 0;
       this.aimTurn.set(0, 0);
     }
     this.camera.updateMatrixWorld();
-    this.sky.position.copy(this.camera.position);
+    (forest ? this.forestSky! : this.sky).position.copy(this.camera.position);
     const preview = motion?.preview;
     this.targetRing.visible = Boolean(preview);
     this.aimPath.visible = Boolean(preview?.path.length);
@@ -273,12 +310,12 @@ export class Renderer {
         shape.setDrawRange(0, preview.path.length);
       }
     }
-    const tunnel = pov && pov.h < -.25;
+    const tunnel = !forest && pov && pov.h < -.25;
     const nearby = tunnel ? [...tunnelLamps].sort((a, b) => Math.abs(a.x - pov.x) - Math.abs(b.x - pov.x)) : [];
     const fog = this.scene.fog as T.FogExp2;
-    fog.color.set(tunnel ? '#302e2b' : skyHorizon);
-    fog.density = tunnel ? .047 : .020;
-    this.ambient.intensity = profile.ambient * (tunnel ? .46 : 1);
+    fog.color.set(tunnel ? '#302e2b' : forest ? forestHorizon : skyHorizon);
+    fog.density = tunnel ? .047 : forest ? .024 : .020;
+    this.ambient.intensity = profile.ambient * (tunnel ? .46 : forest ? 1.18 : 1);
     this.fill.intensity = profile.fill * (tunnel ? .27 : 1);
     for (const [index, light] of this.tunnelLights.entries()) {
       const lamp = nearby[index];
