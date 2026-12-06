@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { heading, landing, neutralInput, rayFighter, rayLimit, walk } from '../dist/shared/game.js';
+import {
+  BEAM_INTERVAL, BEAM_TICKS, BOOST_SPEED, SPEED, SURGE_TICKS, WELL_RADIUS, WELL_TICKS, advanceOrb,
+  gravityPull, heading, heroes, landing, neutralInput, rayFighter, rayLimit, standing, stepControls, walk,
+} from '../dist/shared/game.js';
 import { Room } from '../dist/server/room.js';
 
 const east = heading(0);
@@ -54,11 +57,15 @@ test('Solo Hunt spawns three patrolling sentinels and resolves both Rift abiliti
   assert.equal(room.state().tells[0].kind, 'phase');
   advance(room, 14);
   assert.ok(pilot.x > 30);
-  room.enqueue('pilot', { ...neutralInput(2), ability: true });
+  room.enqueue('pilot', { ...neutralInput(2), ability: true, aim: 0, pitch: -.6 });
   room.step();
-  assert.equal(room.state().tells[0].kind, 'wellTell');
-  advance(room, 18);
-  assert.equal(room.state().tells[0].kind, 'well');
+  assert.equal(room.state().orbs.length, 1);
+  assert.equal(room.state().fields.length, 0);
+  for (let i = 0; i < 84 && !room.state().fields.length; i++) room.step();
+  assert.equal(room.state().orbs.length, 0);
+  const [field] = room.state().fields;
+  assert.equal(field.until - field.at, WELL_TICKS);
+  near(field.h, 0);
 });
 
 test('A sentinel fires back, can be eliminated, and respawns on its route', () => {
@@ -109,13 +116,132 @@ test('Same-tick shots trade, respawn takes 120 ticks, and 15 kills ends FFA', ()
   assert.deepEqual(room.winners, ['Left']);
 });
 
-test('Volt chains Surge into Arc Line with a single input tick', () => {
+test('Overdrive accelerates from rest, sustains speed, steers, and shortens gun timers', () => {
   const room = new Room('AB12CD', 'pilot');
   room.add('pilot', 'Pilot', 'volt');
   room.start();
-  advance(room, 88);
-  room.enqueue('pilot', { ...neutralInput(1), aim: Math.PI, shift: true, ability: true });
+  advance(room, 110);
+  const [pilot] = room.humans;
+  Object.assign(pilot, standing({ x: 3, y: 3.2, h: 0 }));
+  let seq = 1;
+  room.enqueue('pilot', { ...neutralInput(seq), x: 1, shift: true, fire: true });
   room.step();
-  assert.ok(room.humans[0].boost > room.tick);
-  assert.equal(room.state().tells[0].kind, 'arcTell');
+  assert.ok(pilot.x > 3 && pilot.x < 3.05);
+  assert.equal(pilot.boost - room.tick, SURGE_TICKS);
+  assert.equal(pilot.shift - pilot.boost, heroes.volt.shiftTicks);
+  assert.equal(pilot.nextShot - room.tick, 6);
+  const end = pilot.boost;
+  for (let i = 0; i < 20; i++) {
+    room.enqueue('pilot', { ...neutralInput(++seq), x: 1, reload: i === 0 });
+    room.step();
+  }
+  near(pilot.vx, BOOST_SPEED);
+  assert.equal(pilot.reload - pilot.reloadStart, 43);
+  const x = pilot.x;
+  for (let i = 0; i < 13; i++) {
+    room.enqueue('pilot', { ...neutralInput(++seq), x: -1, jump: i === 0 });
+    room.step();
+  }
+  assert.ok(pilot.h > 0 && pilot.x > x && pilot.vx < pilot.vy + BOOST_SPEED * .5);
+  advance(room, end - room.tick);
+  assert.equal(pilot.boost, room.tick);
+  assert.equal(pilot.shift - room.tick, heroes.volt.shiftTicks);
+});
+
+test('Movement accelerates, brakes with momentum, slides around a corner and allows a coyote jump', () => {
+  const run = { ...neutralInput(), x: 1 };
+  let player = standing({ x: 4, y: 4, h: 0 });
+  player = walk(player, run);
+  assert.ok(player.vx > 0 && player.vx < SPEED * .25);
+  for (let i = 0; i < 19; i++) player = walk(player, run);
+  near(player.vx, SPEED);
+  const braking = walk(player, neutralInput());
+  assert.ok(braking.x > player.x && braking.vx < player.vx && braking.vx > 0);
+  for (let i = 0; i < 22; i++) player = walk(player, neutralInput());
+  near(player.vx, 0);
+  let corner = standing({ x: 23.62, y: 23.85, h: 0 });
+  for (let i = 0; i < 37; i++) corner = walk(corner, { ...neutralInput(), x: .73, y: .83 });
+  assert.ok(corner.y > 25.28 && corner.x > 24.1);
+  const offLedge = { ...standing({ x: 22, y: 10, h: 2.77 }), grounded: false, vertical: -.8, coyote: 4, vx: 5 };
+  const jumped = walk(offLedge, { ...neutralInput(), y: 1, jump: true });
+  assert.ok(jumped.h > offLedge.h && jumped.vx > 4.5 && jumped.vy > 0 && jumped.coyote === 0);
+});
+
+test('Arc tracks aim each tick, damages on cadence and stops at cover', () => {
+  const room = new Room('AB12CD', 'pilot');
+  room.add('pilot', 'Pilot', 'volt');
+  room.start();
+  advance(room, 110);
+  const [pilot] = room.humans;
+  const [first, second, covered] = ['bot-0', 'bot-1', 'bot-2'].map(id => room.players.get(id));
+  Object.assign(pilot, standing({ x: 20, y: 20, h: 0 }));
+  Object.assign(first, standing({ x: 22, y: 20, h: 0 }), { route: undefined });
+  Object.assign(second, standing({ x: 20, y: 17, h: 0 }), { route: undefined });
+  Object.assign(covered, standing({ x: 28, y: 20, h: 0 }), { route: undefined });
+  room.enqueue('pilot', { ...neutralInput(1), ability: true });
+  room.step();
+  assert.equal(pilot.arcUntil - room.tick, BEAM_TICKS);
+  assert.equal(room.state().tells[0].kind, 'arc');
+  near(room.state().tells[0].end.x, 22 - .29);
+  assert.equal(first.hp, 93);
+  room.enqueue('pilot', { ...neutralInput(2), aim: -Math.PI / 2 });
+  room.step();
+  near(room.state().tells[0].end.y, 17 + .29);
+  assert.equal(second.hp, 100);
+  advance(room, BEAM_INTERVAL - 1);
+  assert.equal(second.hp, 93);
+  Object.assign(first, { x: 22, y: 22 });
+  room.enqueue('pilot', { ...neutralInput(3), aim: 0 });
+  advance(room, BEAM_INTERVAL);
+  near(room.state().tells[0].end.x, 24);
+  assert.equal(room.state().tells[0].impact.material, 'cargo');
+  assert.equal(covered.hp, 100);
+  room.enqueue('pilot', { ...neutralInput(4), ability: true });
+  room.step();
+  assert.equal(room.state().tells.length, 0);
+  assert.ok(pilot.ability > room.tick);
+});
+
+test('Orb bounces off a container and the field slows, pulls, and weakens jumps in FFA', () => {
+  let orb = { x: 22.8, y: 20, h: 1.5, velocity: { x: 13.5, y: 0, h: 1 }, owner: 'caster', at: 0, until: 84 };
+  let field;
+  let bounced = false;
+  for (let tick = 1; tick <= 84 && orb; tick++) {
+    ({ orb, field } = advanceOrb(orb, tick));
+    if (orb?.velocity.x < 0) bounced = true;
+  }
+  assert.ok(bounced && field);
+  near(field.h, 0);
+  const room = new Room('AB12CD', 'caster');
+  room.add('caster', 'Caster', 'rift');
+  room.add('runner', 'Runner', 'volt');
+  room.start();
+  advance(room, 230);
+  const [caster, runner] = room.humans;
+  Object.assign(caster, standing({ x: 14, y: 35, h: 0 }));
+  Object.assign(runner, standing({ x: 22, y: 36, h: 0 }));
+  room.enqueue(caster.id, { ...neutralInput(1), ability: true, aim: 0, pitch: -.3 });
+  room.step();
+  while (room.state().orbs.length) room.step();
+  const [zone] = room.state().fields;
+  assert.equal(zone.until - zone.at, WELL_TICKS);
+  Object.assign(runner, standing({ ...zone, x: zone.x + 1.25 }));
+  assert.equal(gravityPull(caster, [zone], room.tick), undefined);
+  assert.equal(gravityPull({ ...runner, x: zone.x + WELL_RADIUS + .01 }, [zone], room.tick), undefined);
+  const input = { ...neutralInput(1), x: 1, jump: true };
+  const predicted = stepControls(runner, input, room.tick + 1, room.state().fields).player;
+  room.enqueue(runner.id, input);
+  room.step();
+  near(runner.x, predicted.x);
+  near(runner.vx, predicted.vx);
+  near(runner.vertical, predicted.vertical);
+  assert.ok(runner.vertical < 3 && runner.vertical > 2.5);
+  Object.assign(runner, standing(zone));
+  for (let i = 0; i < 20; i++) {
+    room.enqueue(runner.id, { ...neutralInput(i + 2), y: 1 });
+    room.step();
+  }
+  assert.ok(Math.hypot(runner.vx, runner.vy) < SPEED * .46);
+  advance(room, zone.until - room.tick);
+  assert.equal(room.state().fields.length, 0);
 });

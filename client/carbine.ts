@@ -1,13 +1,14 @@
 import * as T from 'three';
-import { Parts, segment } from './model-parts.js';
+import { RELOAD_STAGES } from '../shared/game.js';
+import { Parts, segment, shadowTexture } from './model-parts.js';
 
-const material = new T.MeshPhongMaterial({ color: '#ffffff', vertexColors: true, specular: '#4a5552', shininess: 37 });
+const material = new T.MeshPhongMaterial({ color: '#ffffff', vertexColors: true, specular: '#575959', shininess: 43 });
 const textile = new T.MeshLambertMaterial({ color: '#ffffff', vertexColors: true });
 const ink = '#202a2c';
 const graphite = '#303b3d';
 const steel = '#687674';
-const green = '#546b57';
-const edge = '#879580';
+const green = '#72684d';
+const edge = '#aaa085';
 const pin = '#a3aa92';
 const seal = '#253431';
 
@@ -31,6 +32,7 @@ function body() {
     }
     rifle.chamfer(steel, side * .055, -.035, -.251, .012, .028, .043, .006);
     rifle.oval(ink, side * .056, -.01, .077, .012, .03, .03);
+    for (const z of [-.29, -.193, .104]) rifle.oval(pin, side * .056, -.022, z, .008, .012, .012);
   }
   rifle.chamfer(ink, -.055, .017, -.073, .012, .037, .128, .006);
   rifle.chamfer(pin, -.061, .027, .101, .008, .012, .055, .003);
@@ -51,14 +53,14 @@ function body() {
   rifle.plate(green, [[.216,.049],[.394,.054],[.431,.034],[.432,-.018],[.411,-.045],[.297,-.045],[.22,-.006],
     [.237,.017],[.29,-.018],[.397,-.018],[.405,.011],[.381,.031],[.22,.032]], 0, 0, 0, .073, .007, true);
   rifle.chamfer(ink, 0, -.007, .431, .091, .103, .032, .01);
-  rifle.chamfer(ink, 0, .101, -.21, .081, .045, .155, .011);
-  rifle.chamfer(graphite, 0, .128, -.215, .071, .067, .127, .018);
-  rifle.cylinder(ink, 0, .132, -.282, .029, .034, .022, true);
-  rifle.cylinder('#508381', 0, .132, -.295, .024, .024, .006, true);
-  rifle.cylinder(ink, 0, .132, -.146, .033, .028, .022, true);
-  rifle.cylinder('#244a47', 0, .132, -.132, .025, .025, .007, true);
-  rifle.oval('#84ac93', -.009, .143, -.127, .015, .007, .006);
-  rifle.chamfer(pin, -.032, .168, -.208, .011, .005, .063, .002);
+  rifle.chamfer(ink, 0, .106, -.198, .093, .045, .139, .011);
+  rifle.chamfer(graphite, 0, .128, -.201, .096, .039, .119, .008);
+  // The hood and posts form an open sight window.
+  rifle.plate(graphite, [[-.042,.129],[-.048,.193],[-.042,.211],[-.028,.221],[.028,.221],[.042,.211],[.048,.193],
+    [.042,.129],[.031,.129],[.034,.191],[.025,.207],[-.025,.207],[-.034,.191],[-.031,.129]], 0, 0, -.198, .091, .004);
+  rifle.chamfer(steel, 0, .22, -.198, .054, .007, .073, .003);
+  for (const x of [-.021, 0, .021]) rifle.oval(steel, x, .128, -.134, .012, .012, .007);
+  rifle.chamfer(edge, -.047, .149, -.195, .007, .014, .039, .003);
   return rifle.finish();
 }
 
@@ -114,57 +116,85 @@ function flashGeometry() {
 export class Carbine {
   readonly root = new T.Group();
   readonly muzzle = new T.Object3D();
+  readonly emitter = new T.Object3D();
   private mag = new T.Mesh(magazine(), material);
   private bolt = new T.Mesh(new Parts().chamfer(steel, 0, 0, 0, .013, .022, .103, .004).finish(), material);
   private flash = new T.Mesh(flashGeometry(), new T.MeshBasicMaterial({
     vertexColors: true, transparent: true, side: T.DoubleSide, blending: T.AdditiveBlending, depthWrite: false, toneMapped: false,
+  }));
+  private flashHalo = new T.Sprite(new T.SpriteMaterial({
+    map: shadowTexture((x, y) => Math.max(0, 1 - Math.hypot(x, y)) ** 2.6, 255),
+    color: '#ffc182', blending: T.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false,
   }));
   private gloves = [new T.Mesh(glove(true), textile), new T.Mesh(glove(false), textile)];
   private sleeves: T.Mesh[];
   private wrists = [new T.Vector3(), new T.Vector3()];
   private elbows = [new T.Vector3(-.235, -.169, .125), new T.Vector3(.181, -.178, .343)];
   private gait = 0;
-  private cadence = 0;
   private running = 0;
-  private reloadSpan = 0;
+  private channel = 0;
+  private sway = new T.Vector2();
 
   constructor(scene: T.Scene) {
     const cuff = sleeve();
     this.sleeves = [new T.Mesh(cuff, textile), new T.Mesh(cuff, textile)];
     this.muzzle.position.set(0, .008, -.834);
-    this.muzzle.add(this.flash);
+    this.flashHalo.position.z = -.02;
+    this.muzzle.add(this.flash, this.flashHalo);
+    this.root.add(this.emitter);
+    const glass = new T.Mesh(new T.PlaneGeometry(.06, .066), new T.MeshBasicMaterial({
+      color: '#8dd8d3', transparent: true, opacity: .19, side: T.DoubleSide, depthWrite: false,
+    }));
+    glass.position.set(0, .172, -.19);
     this.root.add(new T.Mesh(body(), material), this.mag, this.bolt, this.muzzle, ...this.sleeves, ...this.gloves);
+    this.root.add(glass);
     scene.add(this.root);
-    this.flash.visible = false;
+    this.flash.visible = this.flashHalo.visible = false;
   }
 
-  pose(now: number, dt: number, elapsedShot: number, moving: number, sprint: boolean, reloadRemaining: number, aspect: number) {
+  reset() {
+    this.gait = this.running = this.channel = 0;
+    this.sway.set(0, 0);
+  }
+
+  pose(now: number, dt: number, elapsedShot: number, moving: number, sprint: number, progress: number, aspect: number,
+    turn: T.Vector2, quality: number, stride: number, arc: boolean) {
     const soften = 1 - Math.exp(-dt / 87);
     this.gait = T.MathUtils.lerp(this.gait, moving, soften);
-    this.running = T.MathUtils.lerp(this.running, sprint ? moving : 0, soften);
-    this.cadence += dt * (.0085 + this.running * .005) * this.gait;
-    if (reloadRemaining <= 0) this.reloadSpan = 0;
-    else if (!this.reloadSpan || reloadRemaining > this.reloadSpan) this.reloadSpan = reloadRemaining + .035;
-    const progress = this.reloadSpan ? 1 - reloadRemaining / this.reloadSpan : 0;
+    this.running = T.MathUtils.lerp(this.running, Math.min(1, moving) * sprint * (arc ? .28 : 1), soften);
+    this.channel = T.MathUtils.lerp(this.channel, Number(arc), 1 - Math.exp(-dt / 56));
+    const gait = stride * Math.PI;
     const ease = T.MathUtils.smoothstep;
-    const dip = this.reloadSpan ? ease(progress, 0, .22) * (1 - ease(progress, .69, 1)) : 0;
-    const release = ease(progress, .16, .49) * (1 - ease(progress, .50, .79));
-    const reach = ease(progress, .03, .25) * (1 - ease(progress, .78, .99));
-    const recoil = elapsedShot < 155 ? Math.exp(-elapsedShot / 41) : 0;
+    const [unlatch, magOut, seat, chamber] = RELOAD_STAGES;
+    const dip = ease(progress, 0, unlatch) * (1 - ease(progress, chamber, 1));
+    const release = ease(progress, unlatch, magOut) * (1 - ease(progress, .48, seat));
+    const reach = ease(progress, .04, unlatch) * (1 - ease(progress, seat, .74));
+    const charging = ease(progress, .70, chamber) * (1 - ease(progress, chamber, .96));
+    const boltPull = ease(progress, .79, chamber) * (1 - ease(progress, chamber, .94));
+    const recoil = elapsedShot < 170 ? (1 - Math.exp(-(elapsedShot + 8) / 8)) * Math.exp(-elapsedShot / 38) : 0;
     const rebound = elapsedShot > 22 && elapsedShot < 174 ? Math.sin((elapsedShot - 22) / 152 * Math.PI) * .13 : 0;
     const narrow = Math.max(0, 1.45 - aspect);
-    this.root.position.set(.205 - narrow * .059 + Math.sin(this.cadence) * this.gait * .015 + this.running * .038,
-      -.205 + Math.cos(this.cadence * 2) * this.gait * .011 - dip * .082 - this.running * .082,
-      -.245 + recoil * .064 - rebound * .021);
-    this.root.rotation.set(recoil * .104 - rebound * .12 - dip * .19 - this.running * .235,
-      -.067 - dip * .20 - this.running * .26, -.041 - dip * .39 - this.running * .24);
+    this.sway.lerp(turn, 1 - Math.exp(-dt / 49));
+    const breath = Math.sin(now * .003) * .003 * (1 - this.gait);
+    this.root.position.set(.247 - narrow * .083 + Math.sin(gait) * this.gait * .016 + this.running * .038 + this.channel * .015,
+      -.254 + Math.cos(gait * 2) * this.gait * .012 - dip * .078 - this.running * .082 + breath - this.channel * .058,
+      -.31 + recoil * .104 - rebound * .021);
+    this.root.rotation.set(this.sway.y + recoil * .165 - rebound * .12 - dip * .19 - this.running * .235 - this.channel * .11,
+      -.068 + this.sway.x - dip * .20 - this.running * .26 - this.channel * .13,
+      -.047 - this.sway.x * .42 - dip * .39 - this.running * .24);
     this.mag.position.set(-release * .065, -.057 - release * .29, -.137 + release * .084);
     this.mag.rotation.set(.08 + release * .14, -release * .24, -release * .24);
-    this.bolt.position.set(-.058, .013, -.087 + recoil * .06);
+    this.mag.visible = progress < .39 || progress > .47;
+    this.bolt.position.set(-.058, .013, -.087 + Math.max(recoil * .07, boltPull * .075));
     this.wrists[0].set(
       T.MathUtils.lerp(-.078, this.mag.position.x - .059, reach), T.MathUtils.lerp(-.049, this.mag.position.y - .093, reach),
       T.MathUtils.lerp(-.367, this.mag.position.z + .033, reach),
     );
+    this.wrists[0].lerp(this.bolt.position, charging * .95);
+    this.wrists[0].x -= this.channel * .103;
+    this.wrists[0].y += this.channel * .15;
+    this.wrists[0].z -= this.channel * .11;
+    this.emitter.position.copy(this.wrists[0]).add(new T.Vector3(0, .035, -.075));
     this.wrists[1].set(.023, -.088, .093);
     for (let i = 0; i < this.gloves.length; i++) {
       this.gloves[i].position.copy(this.wrists[i]);
@@ -172,6 +202,9 @@ export class Carbine {
       segment(this.sleeves[i], this.elbows[i], this.wrists[i]);
     }
     this.flash.visible = elapsedShot < 57;
+    this.flashHalo.visible = quality > 0 && this.flash.visible;
+    this.flashHalo.scale.setScalar(.18 + recoil * .68);
+    this.flashHalo.material.opacity = Math.max(0, 1 - elapsedShot / 57) * .78;
     this.flash.rotation.z = Math.floor(now / 20) * 1.12;
     this.flash.scale.setScalar(.71 + .55 * recoil);
     this.flash.material.opacity = Math.max(0, (1 - elapsedShot / 60) * .92);

@@ -1,18 +1,17 @@
 import {
-  BLINK_RANGE, BOOST_SPEED, HP, KILL_GOAL, MAG, MATCH_TICKS, RESPAWN_TICKS, SPAWN_GUARD, SPEED, TICK_RATE,
-  distance, eyes, heading, heroes, landing, neutralInput, offset, rayFighter, rayLimit, routes, spawns, visible, walk,
-  type Effect, type Fighter, type Hero, type Input, type Mode, type Phase, type Point, type RoomState, type Telegraph,
+  BEAM_INTERVAL, BEAM_RANGE, BEAM_TICKS, HP, KILL_GOAL, MAG, MATCH_TICKS, RESPAWN_TICKS, SPAWN_GUARD, TICK_RATE,
+  advanceOrb, combatRay, distance, eyes, fighterEyes, gravityPull, heading, neutralInput, routes, spawns, standing, stepControls, visible, walk,
+  type Effect, type Fighter, type GravityField, type GravityOrb, type Hero, type Input, type Mode, type Phase, type Point,
+  type RoomState, type Telegraph,
 } from '../shared/game.js';
 
-type Player = Fighter & { input: Input; queue: Input[]; received: number; inputAt: number; nextShot: number; route?: number; waypoint: number };
-type Cast = { kind: 'phase' | 'arc' | 'well'; owner: string; until: number; from: Point; end: Point; angle: number; pitch: number };
-type Well = { owner: string; point: Point; until: number };
+type Player = Fighter & { input: Input; queue: Input[]; received: number; inputAt: number; route?: number; waypoint: number };
 
 function makePlayer(id: string, name: string, hero: Hero, route?: number): Player {
   return {
     id, name, hero, dummy: route !== undefined, route, waypoint: 0,
-    x: 0, y: 0, h: 0, grounded: true, vertical: 0, aim: 0, pitch: 0,
-    hp: HP, ammo: MAG, kills: 0, ack: 0, respawn: 0, guard: 0, reload: 0, shift: 0, ability: 0, boost: 0,
+    ...standing({ x: 0, y: 0, h: 0 }), aim: 0, pitch: 0,
+    hp: HP, ammo: MAG, kills: 0, ack: 0, respawn: 0, guard: 0, reload: 0, reloadStart: 0, shift: 0, ability: 0, boost: 0, arcUntil: 0,
     nextShot: 0, input: neutralInput(), queue: [], received: 0, inputAt: 0,
   };
 }
@@ -25,8 +24,9 @@ export class Room {
   ends = 0;
   effects: Effect[] = [];
   winners: string[] = [];
-  private casts: Cast[] = [];
-  private wells: Well[] = [];
+  private orbs: GravityOrb[] = [];
+  private fields: GravityField[] = [];
+  private beams: Telegraph[] = [];
 
   constructor(public readonly code: string, public host: string) {}
 
@@ -41,8 +41,9 @@ export class Room {
 
   remove(id: string) {
     this.players.delete(id);
-    this.casts = this.casts.filter(cast => cast.owner !== id);
-    this.wells = this.wells.filter(well => well.owner !== id);
+    this.orbs = this.orbs.filter(orb => orb.owner !== id);
+    this.fields = this.fields.filter(field => field.owner !== id);
+    this.beams = this.beams.filter(beam => beam.owner !== id);
     if (this.host === id) this.host = this.humans[0]?.id ?? '';
     if (this.phase === 'lobby' && this.humans.length === 1) this.mode = 'practice';
     if ((this.phase === 'live' || this.phase === 'countdown') && this.mode === 'ffa' && this.humans.length === 1) this.finish();
@@ -84,8 +85,13 @@ export class Room {
     this.winners = this.mode === 'ffa' ? this.humans.filter(player => player.kills === best).map(player => player.name) : [];
     this.phase = 'results';
     this.ends = 0;
-    this.casts = [];
-    this.wells = [];
+    for (const player of this.players.values()) {
+      player.boost = player.arcUntil = 0;
+      player.phaseCast = undefined;
+    }
+    this.orbs = [];
+    this.fields = [];
+    this.beams = [];
   }
 
   lobby() {
@@ -97,8 +103,9 @@ export class Room {
 
   private clearMatch() {
     for (const player of this.players.values()) if (player.dummy) this.players.delete(player.id);
-    this.casts = [];
-    this.wells = [];
+    this.orbs = [];
+    this.fields = [];
+    this.beams = [];
     this.effects = [];
     this.winners = [];
   }
@@ -109,8 +116,9 @@ export class Room {
       Math.min(closest, distance(point, other) - (visible(eyes(point), eyes(other)) ? 12 : 0)), 100);
     const point = player.route !== undefined ? { ...routes[player.route][0], aim: Math.PI }
       : this.mode === 'practice' ? spawns[0] : [...spawns].sort((a, b) => rank(b) - rank(a))[0];
-    Object.assign(player, point, {
-      hp: HP, ammo: MAG, respawn: 0, reload: 0, shift: 0, ability: 0, boost: 0, pitch: 0, vertical: 0, grounded: true,
+    Object.assign(player, standing(point), {
+      aim: point.aim, hp: HP, ammo: MAG, respawn: 0, reload: 0, reloadStart: 0, shift: 0, ability: 0,
+      boost: 0, arcUntil: 0, pitch: 0, phaseCast: undefined,
       nextShot: this.tick + (player.dummy ? 38 : 0), guard: player.dummy ? 0 : this.tick + SPAWN_GUARD,
       waypoint: 1,
     });
@@ -120,96 +128,32 @@ export class Room {
     this.fx('spawn', player.id, player);
   }
 
-  private fx(kind: Effect['kind'], owner: string, point: Point, end?: Point, target?: string, chain?: Point) {
-    this.effects.push({ kind, owner, x: point.x, y: point.y, h: point.h, at: this.tick, end, target, chain });
+  private fx(kind: Effect['kind'], owner: string, point: Point, detail: Partial<Pick<Effect, 'end' | 'target' | 'impact' | 'input'>> = {}) {
+    this.effects.push({ kind, owner, x: point.x, y: point.y, h: point.h, at: this.tick, ...detail });
   }
 
-  private damage(owner: Player, target: Player, amount: number) {
+  private damage(owner: Player, target: Player, amount: number, impact: Point) {
     if (target.guard > this.tick || target.hp <= 0) return;
     target.hp = Math.max(0, target.hp - amount);
-    this.fx('hit', owner.id, { x: target.x, y: target.y, h: target.h + 1.05 }, undefined, target.id);
-    if (target.hp > 0) return;
+    const detail = { target: target.id, end: eyes(owner) };
+    if (target.hp > 0) {
+      this.fx('hit', owner.id, impact, detail);
+      return;
+    }
     owner.kills++;
     target.respawn = this.tick + RESPAWN_TICKS;
-    this.fx('elim', owner.id, { x: target.x, y: target.y, h: target.h + 1 }, undefined, target.id);
+    target.boost = target.arcUntil = 0;
+    target.phaseCast = undefined;
+    target.reload = target.reloadStart = 0;
+    this.fx('elim', owner.id, impact, detail);
   }
 
   private shot(player: Player) {
-    const origin = eyes(player);
-    const direction = heading(player.aim, player.pitch);
-    let range = rayLimit(origin, direction, 55);
-    let target: Player | undefined;
-    for (const other of this.players.values()) {
-      if (other === player || other.hp <= 0 || (player.dummy && other.dummy)) continue;
-      const hit = rayFighter(origin, direction, other);
-      if (hit < range) {
-        range = hit;
-        target = other;
-      }
-    }
-    player.guard = 0;
-    if (!player.dummy) player.ammo--;
-    player.nextShot = this.tick + (player.dummy ? 88 : 8);
-    this.fx('shot', player.id, origin, offset(origin, direction, range));
-    return target;
-  }
-
-  private startShift(player: Player, input: Input) {
-    if (player.shift > this.tick) return;
-    const from = { x: player.x, y: player.y, h: player.h };
-    const direction = heading(player.hero === 'volt' && (input.x || input.y) ? Math.atan2(input.y, input.x) : input.aim);
-    const end = landing(player, direction, player.hero === 'volt' ? 6 : BLINK_RANGE, player.hero === 'rift');
-    if (distance(from, end) < .04) return;
-    player.shift = this.tick + heroes[player.hero].shiftTicks;
-    player.guard = 0;
-    if (player.hero === 'volt') {
-      Object.assign(player, end);
-      player.boost = this.tick + TICK_RATE;
-      if (player.reload > this.tick) player.reload = this.tick + Math.ceil((player.reload - this.tick) * .7);
-      this.fx('dash', player.id, from, end);
-      return;
-    }
-    this.casts.push({ kind: 'phase', owner: player.id, until: this.tick + 14, from, end, angle: input.aim, pitch: 0 });
-    this.fx('phase', player.id, from, end);
-  }
-
-  private startAbility(player: Player) {
-    if (player.ability > this.tick) return;
-    player.ability = this.tick + heroes[player.hero].abilityTicks;
-    player.guard = 0;
-    const from = eyes(player);
-    const direction = heading(player.aim, player.pitch);
-    const arc = player.hero === 'volt';
-    const range = rayLimit(from, direction, arc ? 25 : 14);
-    const end = offset(from, direction, Math.max(0, range - (arc ? 0 : .13)));
-    const until = this.tick + (arc ? 14 : 18);
-    this.casts.push({ kind: arc ? 'arc' : 'well', owner: player.id, until, from, end, angle: player.aim, pitch: player.pitch });
-    this.fx(arc ? 'arcTell' : 'wellTell', player.id, from, end);
-  }
-
-  private resolve(cast: Cast) {
-    const player = this.players.get(cast.owner);
-    if (!player || player.hp <= 0) return;
-    if (cast.kind === 'phase') {
-      const end = landing(player, heading(cast.angle), distance(cast.from, cast.end), true);
-      this.fx('dash', player.id, player, end);
-      Object.assign(player, end);
-      return;
-    }
-    if (cast.kind === 'well') {
-      this.wells.push({ owner: player.id, point: cast.end, until: this.tick + 39 });
-      this.fx('well', player.id, cast.end);
-      return;
-    }
-    const dir = heading(cast.angle, cast.pitch);
-    const targets = [...this.players.values()].filter(target => target !== player && target.hp > 0);
-    const pierced = targets.filter(target => rayFighter(cast.from, dir, target, .16) < distance(cast.from, cast.end)
-      && visible(cast.from, eyes(target))).sort((a, b) => distance(cast.from, a) - distance(cast.from, b));
-    for (const target of pierced) this.damage(player, target, 30);
-    const first = pierced[0];
-    const extra = first && targets.find(target => !pierced.includes(target) && distance(first, target) <= 5.5 && visible(eyes(first), eyes(target)));
-    if (extra) this.damage(player, extra, 15);
-    this.fx('arc', player.id, cast.from, cast.end, first?.id, extra ? eyes(extra) : undefined);
+    const origin = fighterEyes(player);
+    const hit = combatRay(origin, heading(player.aim, player.pitch), 55, player.id, this.players.values(), player.dummy);
+    if (player.dummy) player.nextShot = this.tick + 88;
+    this.fx('shot', player.id, origin, { end: hit.end, impact: hit.impact, input: player.ack });
+    return hit;
   }
 
   private bot(player: Player, route: Point[]) {
@@ -219,7 +163,8 @@ export class Room {
     const bearing = Math.atan2(waypoint.y - player.y, waypoint.x - player.x);
     if (distance(player, waypoint) < .48) player.waypoint = (player.waypoint + 1) % route.length;
     const speed = spotsPlayer ? 1.65 : 3.2;
-    Object.assign(player, walk(player, { ...neutralInput(), x: Math.cos(bearing), y: Math.sin(bearing) }, speed));
+    Object.assign(player, walk(player, { ...neutralInput(), x: Math.cos(bearing), y: Math.sin(bearing) }, speed,
+      false, gravityPull(player, this.fields, this.tick)));
     if (!spotsPlayer) {
       player.aim = bearing;
       player.pitch = 0;
@@ -245,24 +190,16 @@ export class Room {
       player.ack = next.seq;
       player.input = next;
     }
-    const casting = this.casts.find(cast => cast.owner === player.id);
-    player.aim = input.aim;
-    player.pitch = input.pitch;
-    if (player.reload && player.reload <= this.tick) {
-      player.ammo = MAG;
-      player.reload = 0;
+    const controls = stepControls(player, input, this.tick, this.fields);
+    Object.assign(player, controls.player);
+    if (controls.surged) this.fx('surge', player.id, player);
+    if (controls.phased) this.fx('phase', player.id, controls.phased.from, { end: controls.phased.end });
+    if (controls.arrived) this.fx('dash', player.id, controls.arrived.from, { end: controls.arrived.end });
+    if (controls.orb) {
+      this.orbs.push(controls.orb);
+      this.fx('orb', player.id, controls.orb);
     }
-    const movement = casting?.kind === 'phase' || casting?.kind === 'arc' ? neutralInput() : input;
-    const speed = player.boost > this.tick ? BOOST_SPEED : input.sprint && !input.fire ? SPEED * 1.23 : SPEED;
-    Object.assign(player, walk(player, movement, speed));
-    if (!casting && input.shift) this.startShift(player, input);
-    if (input.ability && !this.casts.some(cast => cast.owner === player.id)) this.startAbility(player);
-    if (!player.reload && player.ammo < MAG && (input.reload || (input.fire && !player.ammo))) {
-      player.reload = this.tick + (player.boost > this.tick ? 47 : 66);
-      this.fx('reload', player.id, player);
-    }
-    return input.fire && player.ammo > 0 && !player.reload && player.nextShot <= this.tick
-      && !this.casts.some(cast => cast.owner === player.id);
+    return controls.fired;
   }
 
   step() {
@@ -273,35 +210,45 @@ export class Room {
       for (const player of this.humans) player.guard = this.tick + SPAWN_GUARD;
     }
     if (this.phase !== 'live') return;
+    this.fields = this.fields.filter(field => field.until > this.tick);
     const firing = [...this.players.values()].filter(player => this.updatePlayer(player));
-    const due = this.casts.filter(cast => cast.until <= this.tick);
-    this.casts = this.casts.filter(cast => cast.until > this.tick && (this.players.get(cast.owner)?.hp ?? 0) > 0);
-    for (const cast of due) if (cast.kind === 'phase') this.resolve(cast);
-    for (const cast of due) if (cast.kind !== 'phase') this.resolve(cast);
-    const shots = firing.filter(player => player.hp > 0).map(player => ({ player, target: this.shot(player) }));
-    for (const { player, target } of shots) if (target) this.damage(player, target, player.dummy ? 12 : 25);
-    this.wells = this.wells.filter(well => well.until > this.tick);
-    for (const well of this.wells) for (const player of this.players.values()) {
-      const chest = { ...eyes(player), h: player.h + .9 };
-      const range = distance(chest, well.point);
-      if (player.id === well.owner || player.hp <= 0 || player.guard > this.tick || range > 4.7 || range < .2 || !visible(chest, well.point)) continue;
-      const dir = heading(Math.atan2(well.point.y - player.y, well.point.x - player.x));
-      Object.assign(player, landing(player, dir, Math.min(.14, Math.hypot(player.x - well.point.x, player.y - well.point.y))));
+    const shots = firing.map(player => ({ player, hit: this.shot(player) }));
+    const arcs = [];
+    this.beams = [];
+    for (const player of this.players.values()) {
+      if (!player.hp || player.arcUntil <= this.tick) continue;
+      const source = fighterEyes(player);
+      const hit = combatRay(source, heading(player.aim, player.pitch), BEAM_RANGE, player.id, this.players.values());
+      const start = player.arcUntil - BEAM_TICKS;
+      this.beams.push({ ...source, kind: 'arc', owner: player.id, at: start, until: player.arcUntil, end: hit.end, impact: hit.impact });
+      if ((this.tick - start) % BEAM_INTERVAL === 0) arcs.push({ player, hit });
+    }
+    for (const { player, hit } of shots) if (hit.target) this.damage(player, hit.target, player.dummy ? 12 : 25, hit.end);
+    for (const { player, hit } of arcs) if (hit.target) this.damage(player, hit.target, 7, hit.end);
+    for (let index = this.orbs.length - 1; index >= 0; index--) {
+      const orb = this.orbs[index];
+      if (orb.at === this.tick) continue;
+      const result = advanceOrb(orb, this.tick);
+      if (result.orb) this.orbs[index] = result.orb;
+      if (result.field) {
+        this.orbs.splice(index, 1);
+        this.fields.push(result.field);
+        this.fx('well', orb.owner, result.field);
+      }
     }
     if (this.mode === 'ffa' && (this.tick >= this.ends || this.humans.some(player => player.kills >= KILL_GOAL))) this.finish();
   }
 
   state(): RoomState {
-    const tells: Telegraph[] = this.casts.map(cast => ({
-      kind: cast.kind === 'phase' ? 'phase' : cast.kind === 'arc' ? 'arcTell' : 'wellTell',
-      at: cast.until - (cast.kind === 'well' ? 18 : 14),
-      owner: cast.owner, ...cast.from, end: cast.end, until: cast.until,
-    }));
-    for (const well of this.wells) tells.push({ kind: 'well', at: well.until - 39, owner: well.owner, ...well.point, until: well.until });
+    const tells = this.beams.filter(beam => this.players.get(beam.owner)?.arcUntil === beam.until);
+    for (const player of this.players.values()) if (player.phaseCast) {
+      const cast = player.phaseCast;
+      tells.push({ ...cast.from, kind: 'phase', at: cast.until - 14, owner: player.id, end: cast.end, until: cast.until });
+    }
     return {
       code: this.code, host: this.host, mode: this.mode, phase: this.phase, tick: this.tick, ends: this.ends,
-      players: [...this.players.values()].map(({ input, queue, received, inputAt, nextShot, route, waypoint, ...fighter }) => fighter),
-      tells, effects: this.effects, winners: this.winners,
+      players: [...this.players.values()].map(({ input, queue, received, inputAt, route, waypoint, ...fighter }) => fighter),
+      tells, orbs: this.orbs, fields: this.fields, effects: this.effects, winners: this.winners,
     };
   }
 }

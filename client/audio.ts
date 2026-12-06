@@ -1,4 +1,7 @@
-import type { Effect } from '../shared/game.js';
+import type { Effect, Impact } from '../shared/game.js';
+
+type Loop = { gain: GainNode; sources: AudioScheduledSourceNode[]; volume: number };
+type Wave = OscillatorType | 'noise' | 'snap';
 
 export class AudioRack {
   muted = false;
@@ -6,38 +9,42 @@ export class AudioRack {
   private master?: GainNode;
   private noise?: AudioBuffer;
   private voices = 0;
+  private loops: Partial<Record<'arc' | 'gravity' | 'surge', Loop>> = {};
 
   enable() {
     if (!this.context) {
       const ctx = new AudioContext();
       this.context = ctx;
       const master = ctx.createGain();
-      master.gain.value = .27;
-      master.connect(ctx.destination);
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -17;
+      master.gain.value = .34;
+      master.connect(compressor).connect(ctx.destination);
       this.master = master;
-      this.noise = ctx.createBuffer(1, Math.round(ctx.sampleRate * .1), ctx.sampleRate);
+      this.noise = ctx.createBuffer(1, Math.round(ctx.sampleRate * .8), ctx.sampleRate);
       const data = this.noise.getChannelData(0);
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
     }
     if (this.context.state === 'suspended') void this.context.resume().catch(() => {});
   }
 
-  private play(from: number, to: number, duration: number, volume: number, kind: OscillatorType | 'noise') {
+  private play(from: number, to: number, duration: number, volume: number, kind: Wave, delay = 0) {
     const ctx = this.context;
-    if (!ctx || !this.master || this.muted || this.voices >= 14) return;
+    if (!ctx || !this.master || this.muted || this.voices >= 22) return;
     this.voices++;
-    const t = ctx.currentTime;
+    const t = ctx.currentTime + delay;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(volume, t);
     gain.gain.exponentialRampToValueAtTime(.001, t + duration);
     gain.connect(this.master);
     let source: AudioScheduledSourceNode;
     let filter: BiquadFilterNode | undefined;
-    if (kind === 'noise') {
+    if (kind === 'noise' || kind === 'snap') {
       const buffer = ctx.createBufferSource();
       buffer.buffer = this.noise!;
       filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
+      filter.type = kind === 'snap' ? 'bandpass' : 'lowpass';
+      filter.Q.value = kind === 'snap' ? 1.1 : .4;
       filter.frequency.setValueAtTime(from, t);
       filter.frequency.exponentialRampToValueAtTime(to, t + duration);
       buffer.connect(filter).connect(gain);
@@ -60,24 +67,126 @@ export class AudioRack {
     source.stop(t + duration);
   }
 
-  effect(kind: Effect['kind'], local: boolean) {
-    const volume = local ? 1 : .42;
-    if (kind === 'shot') {
-      this.play(3200, 450, .08, .49 * volume, 'noise');
-      this.play(144, 58, .08, .22 * volume, 'triangle');
+  private loop(kind: 'arc' | 'gravity' | 'surge', level: number) {
+    const ctx = this.context;
+    if (!ctx || !this.master) return;
+    let loop = this.loops[kind];
+    if (!loop && level > 0 && !this.muted) {
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      gain.connect(this.master);
+      const tone = ctx.createOscillator();
+      tone.type = kind === 'arc' ? 'sawtooth' : 'sine';
+      tone.frequency.value = kind === 'arc' ? 109 : kind === 'gravity' ? 42 : 64;
+      const toneFilter = ctx.createBiquadFilter();
+      toneFilter.frequency.value = kind === 'arc' ? 576 : 165;
+      tone.connect(toneFilter).connect(gain);
+      const lfo = ctx.createOscillator();
+      const vibrato = ctx.createGain();
+      lfo.frequency.value = kind === 'arc' ? 31 : kind === 'gravity' ? 5.4 : 12;
+      vibrato.gain.value = kind === 'arc' ? 29 : 9;
+      lfo.connect(vibrato).connect(tone.frequency);
+      const drain = ctx.createBufferSource();
+      drain.buffer = this.noise!;
+      drain.loop = true;
+      const rumble = ctx.createBiquadFilter();
+      rumble.type = kind === 'gravity' ? 'lowpass' : 'bandpass';
+      rumble.frequency.value = kind === 'gravity' ? 210 : kind === 'surge' ? 635 : 1780;
+      drain.connect(rumble).connect(gain);
+      const sources = [tone, lfo, drain];
+      for (const node of sources) node.start();
+      this.loops[kind] = loop = { gain, sources, volume: 0 };
     }
-    if (kind === 'dash') this.play(1600, 480, .08, .23 * volume, 'noise');
-    if (kind === 'phase') this.play(210, 625, .21, .22 * volume, 'sine');
-    if (kind === 'arcTell') this.play(420, 930, .20, .095 * volume, 'triangle');
-    if (kind === 'arc') this.play(890, 130, .18, .23 * volume, 'sawtooth');
-    if (kind === 'wellTell') this.play(300, 100, .29, .24 * volume, 'sine');
-    if (kind === 'well') this.play(98, 48, .5, .34 * volume, 'triangle');
-    if (kind === 'hit' && local) this.play(760, 520, .08, .27, 'triangle');
-    if (kind === 'elim' && local) this.play(430, 880, .19, .24, 'sine');
-    if (kind === 'reload' && local) this.play(4250, 1050, .055, .34, 'noise');
+    if (!loop) return;
+    const volume = this.muted ? 0 : level;
+    if (!volume) {
+      const stopAt = ctx.currentTime + .09;
+      loop.gain.gain.setTargetAtTime(0, ctx.currentTime, .022);
+      for (const node of loop.sources) node.stop(stopAt);
+      loop.sources[0].onended = () => loop.gain.disconnect();
+      delete this.loops[kind];
+    } else if (volume !== loop.volume) {
+      loop.volume = volume;
+      loop.gain.gain.setTargetAtTime(volume, ctx.currentTime, .045);
+    }
   }
 
-  footstep() {
-    this.play(610, 140, .035, .10, 'noise');
+  ambience(arc: number, gravity: boolean, surge: boolean) {
+    this.loop('arc', arc * .063);
+    this.loop('gravity', gravity ? .14 : 0);
+    this.loop('surge', surge ? .042 : 0);
+  }
+
+  effect(kind: Effect['kind'], local: boolean, surface?: Impact['material']) {
+    const volume = local ? 1 : .36;
+    switch (kind) {
+      case 'shot':
+        this.play(4750, 630, .12, .58 * volume, 'noise');
+        this.play(5800, 2600, .028, .25 * volume, 'snap');
+        this.play(150, 44, .092, .37 * volume, 'triangle');
+        if (surface === 'cargo' || surface === 'metal' || surface === 'energy') {
+          this.play(2200, 1030, .10, .065 * volume, 'sine', .026);
+        }
+        break;
+      case 'surge':
+        this.play(110, 420, .28, .14 * volume, 'triangle');
+        this.play(740, 2800, .19, .21 * volume, 'snap');
+        break;
+      case 'phase':
+        this.play(4300, 390, .24, .20 * volume, 'snap');
+        this.play(146, 520, .22, .20 * volume, 'sine');
+        break;
+      case 'dash':
+        this.play(420, 1480, .14, .17 * volume, 'snap');
+        this.play(165, 44, .23, .26 * volume, 'triangle');
+        break;
+      case 'orb':
+        this.play(165, 490, .18, .23 * volume, 'sine');
+        this.play(450, 248, .11, .10 * volume, 'snap');
+        break;
+      case 'well':
+        this.play(112, 34, .61, .32 * volume, 'triangle');
+        this.play(420, 133, .39, .20 * volume, 'noise');
+        break;
+      case 'hit':
+        if (local) this.play(1190, 690, .055, .21, 'triangle');
+        break;
+      case 'elim':
+        if (local) {
+          this.play(630, 940, .105, .24, 'triangle');
+          this.play(1220, 880, .19, .18, 'sine', .043);
+        }
+        break;
+    }
+  }
+
+  empty() {
+    this.play(2650, 1240, .035, .21, 'snap');
+    this.play(820, 385, .021, .13, 'triangle');
+  }
+
+  impact(surface: Impact['material']) {
+    if (surface === 'metal' || surface === 'cargo' || surface === 'energy') this.play(2050, 1020, .095, .095, 'sine');
+    else if (surface !== 'fighter') this.play(1250, 370, .046, .085, 'snap');
+  }
+
+  hurt(eliminated: boolean) {
+    this.play(eliminated ? 160 : 105, 44, eliminated ? .24 : .095, .18, 'triangle');
+  }
+
+  reload(stage: number) {
+    const cues = [[1540, 830, .055, .18], [3180, 1230, .084, .25], [1430, 840, .052, .19],
+      [2540, 652, .068, .31], [6100, 1680, .095, .32]];
+    const [start, end, duration, volume] = cues[stage];
+    this.play(start, end, duration, volume, 'snap');
+    if (stage >= 3) this.play(stage === 3 ? 258 : 990, 130, .052, .18, 'triangle', .017);
+  }
+
+  footstep(surface: Impact['material'] | undefined, surge: boolean, landing: boolean) {
+    const metal = surface === 'cargo' || surface === 'metal' || surface === 'walk' || surface === 'rail';
+    this.play(metal ? 1220 : 725, metal ? 480 : 168, landing ? .105 : .06, landing ? .29 : .17, 'noise');
+    this.play(landing ? 110 : 88, 53, landing ? .1 : .052, .105, 'sine');
+    if (metal) this.play(1260, 740, .05, .065, 'triangle');
+    if (surge) this.play(2900, 630, .105, .22, 'snap');
   }
 }

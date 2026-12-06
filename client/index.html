@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#192126">
+  <meta name="theme-color" content="#15191b">
   <title>Crossline — Switchyard</title>
 </head>
 <body>
@@ -14,39 +14,59 @@
       <a class="brand" href="./" aria-label="Crossline home"><svg viewBox="0 0 36 32" aria-hidden="true"><path fill="currentColor" d="M0 3h10l10 13-10 13H0l10-13zm19 0h17L25 16l11 13H19l11-13z"/></svg><span>CROSSLINE</span></a>
       <div class="settings">
         <span class="connection" id="connection">Connecting</span>
-        <label for="quality">Quality</label><select id="quality" aria-label="Graphics quality"><option value="0">Low</option><option value="1" selected>Medium</option><option value="2">High</option></select>
+        <label for="quality">Graphics</label><select id="quality" aria-label="Graphics quality"><option value="0">Low</option><option value="1" selected>Medium</option><option value="2">High</option></select>
         <button id="sound" class="sound" aria-label="Mute sound" aria-pressed="false"></button>
       </div>
     </header>
     <section id="menu" class="menu" aria-label="Play Crossline">
-      <div id="entry">
-        <div class="location"><i></i> INDUSTRIAL DISTRICT <b>/</b> 01</div>
-        <h1>SWITCH<span>YARD</span></h1>
-        <p class="menu-copy">Hunt sentinels through the freight depot, or open a private match for friends.</p>
-        <label class="label" for="nickname">Callsign</label>
-        <input class="nickname" id="nickname" maxlength="18" autocomplete="nickname" placeholder="Enter a name">
-        <div class="main-actions">
-          <button class="primary" id="practice">Roam &amp; Hunt <span aria-hidden="true">↗</span></button>
-          <button class="secondary" id="create">Create Room <span aria-hidden="true">+</span></button>
+      <div class="menu-hero">
+        <div class="map-title">
+          <div class="location"><i></i> CENTRAL FREIGHT TERMINAL</div>
+          <h1>SWITCH<span>YARD</span></h1>
+          <p class="menu-copy">Sweep the depot for sentinels or take on your squad in a private Free-for-All.</p>
         </div>
-        <form id="join-form" class="join">
-          <input id="join-code" aria-label="Room code" placeholder="6-character room code" maxlength="6" autocomplete="off" spellcheck="false">
-          <button class="secondary" type="submit">Join Room</button>
-        </form>
+        <div class="showcase" aria-hidden="true">
+          <span class="label">Selected operator</span>
+          <strong id="preview-name"></strong>
+          <span id="preview-role"></span>
+        </div>
       </div>
-      <div id="room" hidden>
-        <div class="location"><i></i> PRIVATE LOBBY</div>
-        <h1 class="room-title">FRIEND<span> ROOM</span></h1>
-        <div class="room-key"><div><span class="label">ROOM CODE</span><strong id="code"></strong></div><button class="secondary" id="copy">Copy Invite</button></div>
-        <ol class="roster" id="roster" aria-label="Players"></ol>
-        <div class="main-actions"><button class="primary" id="start">Deploy ↗</button><button class="secondary" id="leave">Leave Room</button></div>
+      <div class="command-deck">
+        <section class="panel party" aria-labelledby="party-heading">
+          <div class="panel-heading"><h2 id="party-heading">Room / Party</h2><span id="room-size" class="label" hidden></span></div>
+          <div id="entry">
+            <div class="callsign">
+              <div><label class="label" for="nickname">Callsign</label><input id="nickname" maxlength="18" autocomplete="nickname" placeholder="Enter a name"></div>
+              <button class="secondary" id="create">Create Room</button>
+            </div>
+            <form id="join-form" class="join">
+              <div><label class="label" for="join-code">Room code</label><input id="join-code" placeholder="6 characters" maxlength="6" autocomplete="off" spellcheck="false"></div>
+              <button class="secondary" type="submit">Join Room</button>
+            </form>
+          </div>
+          <div id="room" hidden>
+            <div class="room-key"><div><span class="label">Room code</span><strong id="code"></strong></div><button class="secondary" id="copy">Copy Invite</button></div>
+            <ol class="roster" id="roster" aria-label="Players"></ol>
+            <button class="text-button" id="leave">Leave Room</button>
+          </div>
+          <p id="notice" class="notice" role="status"></p>
+        </section>
+        <section class="panel hero-select" aria-labelledby="operators-heading">
+          <div class="panel-heading"><h2 id="operators-heading">Operator Selection</h2></div>
+          <div id="heroes" class="heroes"></div>
+        </section>
+        <section class="panel deployment" aria-labelledby="deploy-heading">
+          <div class="panel-heading"><h2 id="deploy-heading">Deployment</h2></div>
+          <strong id="deploy-mode">Roam &amp; Hunt</strong>
+          <p id="deploy-copy">Solo hunt with three sentinels.</p>
+          <button class="primary" id="practice">Quick Deploy <span aria-hidden="true">↗</span></button>
+          <button class="primary" id="start" hidden>Start Hunt</button>
+        </section>
       </div>
-      <p id="notice" class="notice" role="status"></p>
-      <div class="hero-select"><span class="label">Select operator</span><div id="heroes" class="heroes"></div></div>
+      <footer class="footer">
+        <span><kbd>WASD</kbd> Move</span><span><kbd>SPACE</kbd> Jump</span><span><kbd>CTRL</kbd> Sprint</span><span><kbd>LMB</kbd> Fire</span><span><kbd>R</kbd> Reload</span><span><kbd>SHIFT</kbd> / <kbd>E</kbd> Abilities</span>
+      </footer>
     </section>
-    <footer class="footer" id="footer">
-      <span><kbd>WASD</kbd> Move</span><span><kbd>SPACE</kbd> Jump</span><span><kbd>CTRL</kbd> Sprint</span><span><kbd>LMB</kbd> Fire</span><span><kbd>R</kbd> Reload</span><span><kbd>SHIFT</kbd> / <kbd>E</kbd> Abilities</span>
-    </footer>
     <section class="hud" id="hud" aria-label="Match HUD" hidden>
       <div class="navigation">
         <div class="objective" id="objective"></div>
@@ -56,6 +76,7 @@
       <div class="combat-score"><span id="mode"></span><strong id="score"></strong><span id="clock"></span></div>
       <div class="crosshair" id="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b><em></em></div>
       <div class="damage" id="damage" aria-hidden="true"></div>
+      <div class="ability-fx" id="ability-fx" aria-hidden="true"></div>
       <div class="announcement" id="announcement" hidden></div>
       <div class="feed" id="feed"></div>
       <div class="kit">
@@ -64,7 +85,7 @@
           <div><span class="label" id="operator-name"></span><strong id="health">100</strong><div class="meter"><i id="health-bar"></i></div></div>
         </div>
         <div class="abilities" id="abilities"></div>
-        <div class="weapon"><span class="label">VX-18 / RIFLE</span><div><strong id="ammo"></strong><span> / 18</span></div><div class="meter"><i id="mag-bar"></i></div></div>
+        <div class="weapon"><span class="label">VX-18 / CARBINE</span><div><strong id="ammo"></strong><span id="mag-capacity"></span></div><div class="meter"><i id="mag-bar"></i></div></div>
       </div>
       <button class="pause-key" id="pause"><kbd>ESC</kbd> Menu</button>
     </section>

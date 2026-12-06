@@ -1,6 +1,7 @@
 import './style.css';
-import { BOOST_SPEED, HP, KILL_GOAL, MAG, SPEED, STEP, clamp, distance, heroes, neutralInput, walk,
-  type Body, type Fighter, type Hero, type Input, type RoomState } from '../shared/game.js';
+import { BEAM_RANGE, BEAM_TICKS, HP, KILL_GOAL, MAG, RELOAD_STAGES, SPEED, STEP, SURGE_TICKS,
+  advanceOrb, clamp, combatRay, distance, fighterEyes, gravityPull, heading, heroes, neutralInput, raySurface, reloadProgress, stepControls,
+  type Effect, type Fighter, type GravityOrb, type Hero, type Input, type RoomState, type Telegraph } from '../shared/game.js';
 import { AudioRack } from './audio.js';
 import { abilityIcon, portrait, speaker } from './icons.js';
 import { Renderer } from './renderer.js';
@@ -22,7 +23,10 @@ let socket: WebSocket;
 let selected: Hero = 'volt';
 let sequence = 0;
 let pending: Input[] = [];
-let body: Body | undefined;
+let prediction: Fighter | undefined;
+let predictionTick = 0;
+let predictedOrb: GravityOrb | undefined;
+const predictedShots = new Set<number>();
 let lastSnapshot = 0;
 let yaw = 0;
 let pitch = 0;
@@ -30,7 +34,13 @@ let firing = false;
 let trigger = false;
 let soloRequested = false;
 let shootAt = -1000;
-let stepAt = -1000;
+let lastFootstep = -1000;
+let recoil = 0;
+let recoilTarget = 0;
+let hitAngle = 0;
+let damageAngle = 0;
+let reloadCue = 0;
+let reloadActive = false;
 let hitAt = 0;
 let hitKill = false;
 let damageAt = 0;
@@ -62,7 +72,8 @@ const reset = () => {
 
 nickname.value = stored('crossline-name') ?? '';
 codeInput.value = new URL(location.href).searchParams.get('room')?.toUpperCase().slice(0, 6) ?? '';
-quality.value = stored('crossline-quality') ?? '1';
+const savedQuality = stored('crossline-quality');
+quality.value = savedQuality && ['0', '1', '2'].includes(savedQuality) ? savedQuality : '1';
 selected = stored('crossline-hero') === 'rift' ? 'rift' : 'volt';
 audio.muted = stored('crossline-mute') === 'true';
 try {
@@ -105,9 +116,11 @@ function refreshView() {
   const live = inMatch();
   const results = state?.phase === 'results';
   const menu = !live && !results;
-  show('menu', menu); show('shade', menu); show('header', menu || (live && !locked())); show('footer', menu);
+  show('menu', menu); show('shade', menu); show('header', menu || (live && !locked()));
   show('hud', live); show('pause-panel', live && !locked()); show('results', results);
-  show('entry', !state); show('room', !!state);
+  show('entry', !state); show('room', !!state); show('practice', !state); show('start', !!state);
+  show('room-size', !!state);
+  node('interface').classList.toggle('paused', live && !locked());
   if (live && !locked()) {
     text(node('pause-title'), playStarted ? 'Ready to continue?' : 'Ready to deploy?');
     text(node('resume'), playStarted ? 'Resume ↗' : 'Deploy ↗');
@@ -115,6 +128,8 @@ function refreshView() {
   }
   if (!state) {
     lobbyKey = resultKey = '';
+    text(node('deploy-mode'), 'Roam & Hunt');
+    text(node('deploy-copy'), 'Solo hunt with three sentinels.');
     return;
   }
   if (menu) {
@@ -123,6 +138,9 @@ function refreshView() {
     if (key !== lobbyKey) {
       lobbyKey = key;
       text(node('code'), state.code);
+      text(node('room-size'), `${roster.length} / 6`);
+      text(node('deploy-mode'), roster.length > 1 ? 'Private Free-for-All' : 'Roam & Hunt');
+      text(node('deploy-copy'), roster.length > 1 ? `First to ${KILL_GOAL} eliminations wins.` : 'Solo hunt with three sentinels.');
       node('roster').replaceChildren(...roster.map(player => {
         const li = document.createElement('li');
         const name = document.createElement('span');
@@ -134,7 +152,7 @@ function refreshView() {
       }));
       const start = node<HTMLButtonElement>('start');
       start.disabled = state.host !== clientId || !renderer;
-      text(start, state.host !== clientId ? 'Waiting for host' : roster.length > 1 ? 'Start FFA ↗' : 'Start Hunt ↗');
+      text(start, state.host !== clientId ? 'Waiting for host' : roster.length > 1 ? 'Start Match ↗' : 'Start Hunt ↗');
     }
   }
   if (results) {
@@ -162,7 +180,7 @@ function leaveRoom() {
   state = undefined;
   frames.length = 0;
   pending = [];
-  body = undefined;
+  clearPrediction();
   codeInput.value = '';
   history.replaceState({}, '', invite());
   if (locked()) document.exitPointerLock();
@@ -173,22 +191,29 @@ function leaveRoom() {
 }
 
 function setHero(next: Hero, submit: boolean) {
+  const info = heroes[next];
   selected = next;
   remember('crossline-hero', selected);
+  renderer?.selectOperator(next);
+  text(node('preview-name'), info.name);
+  text(node('preview-role'), info.role);
+  node('preview-name').style.setProperty('--hero', info.color);
   for (const button of node('heroes').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.hero === next));
   if (state && submit) send({ type: 'hero', hero: selected });
 }
 
 for (const hero of ['volt', 'rift'] as const) {
+  const info = heroes[hero];
   const button = document.createElement('button');
-  button.className = 'secondary hero';
-  button.style.setProperty('--hero', heroes[hero].color);
+  button.className = 'hero';
+  button.style.setProperty('--hero', info.color);
   button.dataset.hero = hero;
-  button.innerHTML = `${portrait(hero)}<span>${heroes[hero].name}</span>`;
+  button.innerHTML = `<span class="hero-portrait">${portrait(hero)}</span><span class="hero-copy"><strong>${info.name}</strong><small>${info.role}</small></span>`;
   button.addEventListener('click', () => setHero(hero, true));
   node('heroes').append(button);
 }
 setHero(selected, false);
+text(node('mag-capacity'), ` / ${MAG}`);
 if (codeInput.value && renderer) inform(`You’ve been invited to room ${codeInput.value}.`);
 
 const sound = node<HTMLButtonElement>('sound');
@@ -245,6 +270,60 @@ node('end-match').addEventListener('click', () => {
   else send({ type: state.mode === 'practice' && state.phase === 'live' ? 'finish' : 'lobby' });
 });
 
+function clearPrediction() {
+  prediction = undefined;
+  predictedOrb = undefined;
+  predictedShots.clear();
+  predictionTick = recoil = recoilTarget = reloadCue = 0;
+  lastFootstep = -1000;
+  hitAt = damageAt = 0;
+  reloadActive = false;
+  shootAt = -1000;
+}
+
+function localShot(now: number) {
+  shootAt = now;
+  recoilTarget = Math.min(.052, recoilTarget + .018);
+  renderer?.fire(now);
+  audio.effect('shot', true);
+}
+
+const aimPitch = () => clamp(pitch + recoil, -1.48, 1.48);
+const bearingFrom = (source: { x: number; y: number }, target: { x: number; y: number }) => {
+  const relative = Math.atan2(target.y - source.y, target.x - source.x) - yaw;
+  return Math.atan2(Math.sin(relative), Math.cos(relative));
+};
+
+function matchEffect(effect: Effect, players: Fighter[], player: Fighter | undefined, now: number) {
+  const predicted = effect.kind === 'shot' && effect.owner === clientId && predictedShots.delete(effect.input ?? -1);
+  renderer?.accept(effect, players, clientId, now, predicted);
+  const local = effect.owner === clientId || effect.target === clientId;
+  if (effect.kind === 'shot' && effect.owner === clientId) {
+    if (!predicted) localShot(now);
+    if (effect.impact) audio.impact(effect.impact.material);
+  } else if (local || (player && distance(player, effect) < 22)) {
+    if (effect.target === clientId) audio.hurt(effect.kind === 'elim');
+    else audio.effect(effect.kind, local, effect.impact?.material);
+  }
+  if ((effect.kind === 'hit' || effect.kind === 'elim') && player) {
+    if (effect.owner === clientId) {
+      hitAt = now + (effect.kind === 'elim' ? 235 : 135);
+      hitKill = effect.kind === 'elim';
+      hitAngle = bearingFrom(player, effect);
+    }
+    if (effect.target === clientId) {
+      damageAt = now + 310;
+      damageAngle = effect.end ? bearingFrom(player, effect.end) : 0;
+    }
+  }
+  if (effect.kind === 'elim') {
+    const source = players.find(item => item.id === effect.owner);
+    const target = players.find(item => item.id === effect.target);
+    if (source && target) feed.unshift({ text: `${source.name}  ›  ${target.name}`, expires: now + 2600 });
+    feed.length = Math.min(feed.length, 4);
+  }
+}
+
 function snapshot(room: RoomState) {
   const now = performance.now();
   const previous = state;
@@ -254,6 +333,7 @@ function snapshot(room: RoomState) {
   const newRound = room.phase === 'countdown' && previous?.phase !== 'countdown';
   if (newRound || changingRoom) {
     frames.length = 0; pending = []; feed.length = 0;
+    clearPrediction();
     renderer?.reset();
     playStarted = false;
     reset();
@@ -263,35 +343,27 @@ function snapshot(room: RoomState) {
     yaw = player.aim;
     pitch = player.pitch;
     pending = [];
+    if (respawn) clearPrediction();
   }
   state = room;
   lastSnapshot = now;
   frames.push(room);
   if (frames.length > 9) frames.shift();
+  prediction = player;
+  predictionTick = room.tick;
+  predictedOrb = undefined;
   if (player) {
-    const pose = { x: player.x, y: player.y, h: player.h, vertical: player.vertical, grounded: player.grounded };
-    const immobilized = room.tells.some(tell => tell.owner === clientId && (tell.kind === 'phase' || tell.kind === 'arcTell'));
-    pending = room.phase === 'live' && player.hp && !immobilized ? pending.filter(input => input.seq > player.ack) : [];
-    body = pending.reduce((position, input) => walk(position, input, speed(player, input, room.tick)), pose);
-  }
-  if (room.phase === 'live' || room.phase === 'results') for (const effect of room.effects) {
-    renderer?.accept(effect, room.players, clientId, now);
-    const local = effect.owner === clientId || effect.target === clientId;
-    if (effect.kind !== 'shot' || effect.owner !== clientId || now - shootAt > 220) {
-      if (local || (player && distance(player, effect) < 22)) audio.effect(effect.kind, local);
-    }
-    if ((effect.kind === 'hit' || effect.kind === 'elim') && effect.owner === clientId) {
-      hitAt = now + (effect.kind === 'elim' ? 240 : 125);
-      hitKill = effect.kind === 'elim';
-    }
-    if (effect.kind === 'hit' && effect.target === clientId) damageAt = now + 285;
-    if (effect.kind === 'elim') {
-      const source = room.players.find(item => item.id === effect.owner);
-      const target = room.players.find(item => item.id === effect.target);
-      if (source && target) feed.unshift({ text: `${source.name}  ›  ${target.name}`, expires: now + 2600 });
-      feed.length = Math.min(feed.length, 4);
+    pending = room.phase === 'live' && player.hp ? pending.filter(input => input.seq > player.ack) : [];
+    for (const input of pending) {
+      const next = stepControls(prediction!, input, ++predictionTick, room.fields);
+      prediction = next.player;
+      if (next.orb) predictedOrb = next.orb;
     }
   }
+  if (room.phase === 'live' || room.phase === 'results') {
+    for (const effect of room.effects) matchEffect(effect, room.players, player, now);
+  }
+  if (player) for (const seq of predictedShots) if (seq <= player.ack) predictedShots.delete(seq);
   if (room.phase === 'results' && locked()) document.exitPointerLock();
   if (room.phase === 'lobby' && previous && inPreviousMatch(previous) && locked()) document.exitPointerLock();
   refreshView();
@@ -302,7 +374,8 @@ function inPreviousMatch(room: RoomState) { return room.phase === 'live' || room
 function connect() {
   const badge = node('connection');
   text(badge, 'Connecting');
-  socket = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/socket`);
+  const localSocket = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/socket`;
+  socket = new WebSocket(import.meta.env.VITE_ROOM_SOCKET_URL?.trim() || localSocket);
   socket.addEventListener('open', () => {
     badge.classList.add('online');
     text(badge, 'Online');
@@ -329,6 +402,10 @@ function connect() {
     text(badge, 'Offline');
     if (state) codeInput.value = state.code;
     state = undefined;
+    pending = [];
+    frames.length = 0;
+    clearPrediction();
+    renderer?.reset();
     if (locked()) document.exitPointerLock();
     reset();
     refreshView();
@@ -373,44 +450,85 @@ document.addEventListener('pointerlockerror', () => {
   refreshView();
 });
 
-function speed(player: Fighter, input: Input, tick: number) {
-  return player.boost > tick ? BOOST_SPEED : input.sprint && !input.fire ? SPEED * 1.23 : SPEED;
-}
 function sprinting() { return keys.has('ControlLeft') || keys.has('ControlRight'); }
-function moving() { return Number(['KeyW', 'KeyA', 'KeyS', 'KeyD'].some(key => keys.has(key))); }
 
 function inputTick(now: number) {
-  const player = self();
-  if (state?.phase !== 'live' || !player?.hp || !body || !locked()) {
+  const player = prediction;
+  if (state?.phase !== 'live' || !player?.hp || !locked()) {
     edges.shift = edges.ability = edges.jump = edges.reload = false;
     return;
   }
+  if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 16_000 || pending.length >= 16) return;
   const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
   const side = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
   const input: Input = {
     seq: ++sequence, x: Math.cos(yaw) * forward - Math.sin(yaw) * side,
-    y: Math.sin(yaw) * forward + Math.cos(yaw) * side, aim: yaw, pitch, ...edges,
+    y: Math.sin(yaw) * forward + Math.cos(yaw) * side, aim: yaw, pitch: aimPitch(), ...edges,
     sprint: sprinting(), fire: firing || trigger,
   };
   trigger = false;
   edges.shift = edges.ability = edges.jump = edges.reload = false;
-  if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 16_000) return;
   socket.send(JSON.stringify({ type: 'input', ...input }));
-  const casts = state.tells.filter(tell => tell.owner === clientId);
-  if (!casts.some(tell => tell.kind === 'phase' || tell.kind === 'arcTell')) {
-    body = walk(body, input, speed(player, input, state.tick));
-    pending.push(input);
-    if (pending.length > 16) pending.shift();
+  pending.push(input);
+  const tick = ++predictionTick;
+  const next = stepControls(player, input, tick, state.fields);
+  prediction = next.player;
+  if (next.orb) predictedOrb = next.orb;
+  if (next.fired) {
+    predictedShots.add(input.seq);
+    localShot(now);
+    const origin = fighterEyes(next.player);
+    const hit = combatRay(origin, heading(input.aim, input.pitch), 55, clientId, state.players);
+    renderer?.previewShot(origin, hit.end, input.seq, now);
   }
-  if (input.fire && player.ammo && !player.reload && !casts.length && now - shootAt >= 132) {
-    shootAt = now;
-    renderer?.fire(now);
-    audio.effect('shot', true);
+  if (next.empty) audio.empty();
+  if (next.player.grounded && !next.arrived) {
+    const surge = next.player.boost > tick;
+    if ((Math.floor(next.player.stride) > Math.floor(player.stride) && now - lastFootstep > 100) || next.player.recovery === 8) {
+      const ground = { x: next.player.x, y: next.player.y, h: next.player.h + .04 };
+      const surface = raySurface(ground, { x: 0, y: 0, h: -1 }, .18).impact?.material;
+      audio.footstep(surface, surge, next.player.recovery === 8);
+      lastFootstep = now;
+    }
   }
-  if ((forward || side) && body.grounded && now - stepAt > (input.sprint ? 255 : 370)) {
-    stepAt = now;
-    audio.footstep();
+}
+
+function reloadSound(progress: number, active: boolean) {
+  if (!active) {
+    reloadCue = 0;
+    reloadActive = false;
+    return;
   }
+  if (!reloadActive) audio.reload(0);
+  reloadActive = true;
+  while (reloadCue < RELOAD_STAGES.length && progress >= RELOAD_STAGES[reloadCue]) audio.reload(++reloadCue);
+}
+
+function visualAbilities(room: RoomState, player: Fighter, tick: number, opponents: Fighter[]) {
+  const tells: Telegraph[] = room.tells.filter(tell => tell.owner !== player.id);
+  if (player.phaseCast) {
+    const cast = player.phaseCast;
+    tells.push({ ...cast.from, kind: 'phase', owner: player.id, at: cast.until - 14, until: cast.until, end: cast.end });
+  }
+  if (player.hp && player.arcUntil > tick) {
+    const source = fighterEyes(player);
+    const hit = combatRay(source, heading(yaw, aimPitch()), BEAM_RANGE, player.id, opponents);
+    tells.push({ ...source, kind: 'arc', owner: player.id, at: player.arcUntil - BEAM_TICKS, until: player.arcUntil, end: hit.end, impact: hit.impact });
+  }
+  const orbs = [...room.orbs];
+  if (predictedOrb && !orbs.some(orb => orb.owner === predictedOrb?.owner)) orbs.push(predictedOrb);
+  const fields = room.fields.filter(field => field.until > tick);
+  const flying: GravityOrb[] = [];
+  for (const launch of orbs) {
+    let orb: GravityOrb | undefined = launch;
+    for (let at = Math.max(room.tick, launch.at) + 1; orb && at <= Math.min(Math.floor(tick), room.tick + 9); at++) {
+      const result = advanceOrb(orb, at);
+      orb = result.orb;
+      if (result.field) fields.push(result.field);
+    }
+    if (orb) flying.push(orb);
+  }
+  return { tells, orbs: flying, fields };
 }
 
 function remotePlayers(room: RoomState, tick: number) {
@@ -462,17 +580,25 @@ function updateHud(room: RoomState, player: Fighter, tick: number, now: number) 
   text(node('compass').children[2] as HTMLElement, directions[(index + 1) % 8]);
   for (const [index, slot] of (['shift', 'ability'] as const).entries()) {
     const card = node('abilities').children[index] as HTMLElement;
-    const remainder = Math.max(0, player[slot] - tick);
-    const max = slot === 'shift' ? heroes[player.hero].shiftTicks : heroes[player.hero].abilityTicks;
-    card.classList.toggle('ready', remainder <= 0);
-    card.querySelector('i')!.style.height = `${clamp(remainder / max, 0, 1) * 100}%`;
-    text(card.querySelector('small')!, remainder ? `${Math.ceil(remainder / 6) / 10}s` : 'Ready');
+    const active = slot === 'shift' ? player.boost - tick : player.arcUntil - tick;
+    const activeDuration = slot === 'shift' ? SURGE_TICKS : BEAM_TICKS;
+    const remaining = active > 0 ? active : Math.max(0, player[slot] - tick);
+    const max = active > 0 ? activeDuration : slot === 'shift' ? heroes[player.hero].shiftTicks : heroes[player.hero].abilityTicks;
+    card.classList.toggle('active', active > 0);
+    card.classList.toggle('ready', remaining <= 0);
+    card.querySelector('i')!.style.height = `${clamp(remaining / max, 0, 1) * 100}%`;
+    text(card.querySelector('small')!, remaining ? `${Math.ceil(remaining / 6) / 10}s` : 'Ready');
   }
   const crosshair = node('crosshair');
   crosshair.classList.toggle('hit', now < hitAt);
   crosshair.classList.toggle('kill', hitKill && now < hitAt);
-  crosshair.style.setProperty('--gap', `${5 + moving() * 2 + Math.max(0, 1 - (now - shootAt) / 145) * 7}px`);
-  node('damage').style.opacity = String(Math.max(0, (damageAt - now) / 285) * .72);
+  const motion = Math.hypot(player.vx, player.vy) / SPEED;
+  crosshair.classList.toggle('lowered', player.reload > tick || player.arcUntil > tick);
+  crosshair.style.setProperty('--gap', `${3.7 + motion * 2.9 + Number(!player.grounded) * 3.6 + Math.exp(-Math.max(0, now - shootAt) / 89) * 8}px`);
+  crosshair.style.setProperty('--hit-angle', `${hitAngle}rad`);
+  const damage = node('damage');
+  damage.style.opacity = String(Math.max(0, (damageAt - now) / 310) * .77);
+  damage.style.setProperty('--damage-angle', `${damageAngle}rad`);
   const announcement = room.phase === 'countdown' ? String(Math.max(1, seconds)) : player.hp <= 0
     ? `Respawning in ${Math.max(1, Math.ceil((player.respawn - tick) / 60))}` : player.reload > tick ? 'Reloading' : '';
   show('announcement', Boolean(announcement));
@@ -492,19 +618,41 @@ function updateHud(room: RoomState, player: Fighter, tick: number, now: number) 
 let priorFrame = performance.now();
 let accumulator = 0;
 function frame(now: number) {
-  accumulator += Math.min(.075, (now - priorFrame) / 1000);
+  const dt = Math.min(.075, (now - priorFrame) / 1000);
+  accumulator += dt;
   priorFrame = now;
+  recoil += (recoilTarget - recoil) * (1 - Math.exp(-dt * 47));
+  recoilTarget *= Math.exp(-dt * 12);
   while (accumulator >= STEP) { inputTick(now); accumulator -= STEP; }
   const room = state;
-  const player = self(room);
-  if (room && player && body && (inMatch() || room.phase === 'results')) {
-    const tick = room.tick + Math.min(4, (now - lastSnapshot) / (STEP * 1000));
-    const reload = Math.max(0, (player.reload - tick) * STEP);
-    const pace = player.grounded && locked() ? moving() : 0;
-    renderer?.draw(now, remotePlayers(room, tick - 3), room.tells, clientId, { ...body, aim: yaw, pitch },
-      pace, sprinting() && !firing, reload, player.hp > 0 && inMatch());
+  const player = prediction;
+  if (room && player && (inMatch() || room.phase === 'results')) {
+    const serverTick = room.tick + Math.min(4, (now - lastSnapshot) / (STEP * 1000));
+    const tick = !locked() || room.phase !== 'live' ? serverTick : Math.max(serverTick, predictionTick + accumulator / STEP);
+    const opponents = remotePlayers(room, serverTick - 3);
+    const abilities = visualAbilities(room, player, tick, opponents);
+    const progress = reloadProgress(player, tick);
+    const alive = player.hp > 0 && inMatch();
+    const surge = alive && player.boost > tick;
+    const arc = alive && player.arcUntil > tick;
+    const heavy = alive && Boolean(gravityPull(player, room.fields, tick));
+    const speed = Math.hypot(player.vx, player.vy);
+    const side = -Math.sin(yaw) * player.vx + Math.cos(yaw) * player.vy;
+    const remoteArc = opponents.some(other => other.hp && other.id !== player.id && other.arcUntil > tick && distance(player, other) < 14);
+    reloadSound(progress, alive && player.reload > tick);
+    audio.ambience(arc ? 1 : remoteArc ? .28 : 0, heavy, surge);
+    renderer?.draw(now, opponents, clientId, abilities, { ...player, aim: yaw, pitch: aimPitch() }, {
+      speed, side, tick, surge, arc, firing, reload: progress, visible: alive,
+    });
     if (inMatch()) updateHud(room, player, tick, now);
-  } else renderer?.draw(now, [], [], '', undefined, 0, false, 0, false);
+    node('ability-fx').classList.toggle('overdrive', surge && locked());
+    node('ability-fx').classList.toggle('gravity', heavy && locked());
+  } else {
+    audio.ambience(0, false, false);
+    reloadSound(0, false);
+    node('ability-fx').className = 'ability-fx';
+    renderer?.draw(now, [], '', { tells: [], orbs: [], fields: [] });
+  }
   requestAnimationFrame(frame);
 }
 if (renderer) requestAnimationFrame(frame);

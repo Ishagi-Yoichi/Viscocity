@@ -109,12 +109,12 @@ export function joint(from: T.Vector3, to: T.Vector3, pole: T.Vector3, a: number
   );
 }
 
-export function shadowTexture(opacity: (x: number, y: number) => number) {
+export function shadowTexture(opacity: (x: number, y: number) => number, brightness?: number) {
   const size = 48;
   const pixels = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const fade = opacity((x + .5) / size * 2 - 1, (y + .5) / size * 2 - 1);
-    pixels.set([6, 11, 15, Math.round(255 * fade)], (x + y * size) * 4);
+    pixels.set([brightness ?? 6, brightness ?? 11, brightness ?? 15, Math.round(255 * fade)], (x + y * size) * 4);
   }
   const map = new T.DataTexture(pixels, size, size);
   map.magFilter = T.LinearFilter;
