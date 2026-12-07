@@ -62,13 +62,6 @@
           <div id="heroes" class="heroes carousel-strip"></div>
           <label class="loadout">Weapon <select id="weapon-choice" aria-label="Weapon loadout"><option value="carbine">VX-18 Carbine</option><option value="sniper">SR-90 Sniper Rifle</option></select></label>
         </section>
-<<<<<<< Updated upstream
-        <section class="panel deployment" aria-labelledby="deploy-heading">
-          <div class="panel-heading"><h2 id="deploy-heading">Deployment</h2></div>
-          <div class="map-select" role="group" aria-labelledby="map-heading">
-            <h3 class="label" id="map-heading">Select map</h3>
-            <div id="map-options" class="map-options"></div>
-=======
         <section class="panel deployment" aria-labelledby="map-heading">
           <div class="map-select">
             <div class="panel-heading map-heading">
@@ -79,15 +72,18 @@
               </div>
             </div>
             <div id="map-options" class="map-options carousel-strip"></div>
->>>>>>> Stashed changes
           </div>
-          <strong id="deploy-mode">Roam &amp; Hunt</strong>
-          <p id="deploy-copy">Solo hunt with three sentinels.</p>
-          <button class="primary" id="practice">Quick Deploy <span aria-hidden="true">↗</span></button>
-          <button class="primary" id="start" hidden>Start Hunt</button>
-          <div id="team-deploy" class="team-deploy" hidden>
-            <label><input id="fill-bots" type="checkbox" checked> Fill empty slots with AI</label>
-            <button class="secondary" id="start-teams">Start 4v4 Match</button>
+          <div class="deployment-action">
+            <div>
+              <strong id="deploy-mode">Roam &amp; Hunt</strong>
+              <p id="deploy-copy">Solo hunt with three sentinels.</p>
+            </div>
+            <button class="primary" id="practice">Quick Deploy <span aria-hidden="true">↗</span></button>
+            <button class="primary" id="start" hidden>Start Hunt</button>
+            <div id="team-deploy" class="team-deploy" hidden>
+              <label><input id="fill-bots" type="checkbox" checked> Fill empty slots with AI</label>
+              <button class="secondary" id="start-teams">Start 4v4 Match</button>
+            </div>
           </div>
         </section>
       </div>

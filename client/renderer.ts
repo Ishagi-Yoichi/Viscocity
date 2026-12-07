@@ -5,6 +5,7 @@ import { tunnelLamps } from '../shared/switchyard.js';
 import { Carbine } from './carbine.js';
 import { CombatEffects, type CombatVisuals } from './combat-effects.js';
 import { buildForest, forestHorizon, forestSun } from './greenreach.js';
+import { buildDistrict } from './neon-ward.js';
 import { Operator } from './operator.js';
 import { buildMap, buildSky, skyHorizon, sunDirection, WarehouseAtmosphere } from './switchyard.js';
 
@@ -15,10 +16,6 @@ const profiles = [
 ];
 const showcases = {
   switchyard: { pose: { x: 20.96, y: 25.76, h: .024, aim: Math.PI - .78 }, camera: [17.62, .96, 25.92], target: [25, .08, 22.64], light: [19.2, 2.65, 26.8] },
-<<<<<<< Updated upstream
-  greenreach: { pose: { x: 16.5, y: 18.7, h: .024, aim: Math.PI - .31 }, camera: [12.4, 1.15, 17.55], target: [34, 1.75, 15.2], light: [14.1, 3, 17.2] },
-} as const;
-=======
   greenreach: { pose: { x: 16.5, y: 18.7, h: .024, aim: Math.PI - .31 }, camera: [12.4, 1.04, 17.55], target: [34, 1.75, 15.2], light: [14.1, 3, 17.2] },
   'neon-ward': { pose: { x: 19.65, y: 23.95, h: .024, aim: Math.PI - .41 }, camera: [15.45, 1.03, 22.65], target: [33, 1.5, 20.8], light: [17.45, 3.1, 23.4] },
 } as const satisfies Record<MapId, object>;
@@ -33,7 +30,6 @@ const barrierShape = new T.BoxGeometry();
 const barrierOutline = new T.EdgesGeometry(barrierShape);
 type WallModel = T.Mesh<T.BoxGeometry, T.MeshBasicMaterial>;
 type AbilityVisuals = CombatVisuals & { decoys?: Decoy[]; walls?: HardlightWall[] };
->>>>>>> Stashed changes
 type ViewMotion = { speed: number; side: number; tick: number; surge: boolean; arc: boolean; firing: boolean; reload: number; visible: boolean; ads: boolean; preview?: { path: Point[]; target: Point; well: boolean } };
 
 export class Renderer {
@@ -42,10 +38,8 @@ export class Renderer {
   private weaponScene = new T.Scene();
   private camera = new T.PerspectiveCamera(67, 1, .055, 2500);
   private map: MapId = defaultMap;
-  private yard = new T.Group();
-  private forest?: T.Group;
-  private sky: ReturnType<typeof buildSky>;
-  private forestSky?: ReturnType<typeof buildSky>;
+  private worlds = new Map<MapId, World>();
+  private world: World;
   private adsBlend = 0;
   private targetRing = new T.Mesh(new T.RingGeometry(.94, 1, 64).rotateX(-Math.PI / 2),
     new T.MeshBasicMaterial({ color: '#cf9eff', transparent: true, opacity: .85, side: T.DoubleSide, depthWrite: false }));
@@ -101,15 +95,17 @@ export class Renderer {
     shadow.bias = -.0002;
     this.fill.position.set(25, 14, -19);
     this.scene.add(this.ambient, this.flashLight, this.sun, this.sun.target, this.fill, ...this.tunnelLights);
-    this.sky = buildSky(this.yard);
     this.aimPath.geometry.setAttribute('position', new T.BufferAttribute(new Float32Array(96 * 3), 3));
     this.aimPath.geometry.setAttribute('lineDistance', new T.BufferAttribute(new Float32Array(96), 1));
     this.targetRing.visible = this.aimPath.visible = false;
     this.aimPath.frustumCulled = false;
     this.scene.add(this.targetRing, this.aimPath);
-    buildMap(this.yard);
-    this.atmosphere = new WarehouseAtmosphere(this.yard);
-    this.scene.add(this.yard);
+    const yard = new T.Group();
+    this.world = { group: yard, sky: buildSky(yard) };
+    buildMap(yard);
+    this.atmosphere = new WarehouseAtmosphere(yard);
+    this.worlds.set(defaultMap, this.world);
+    this.scene.add(yard);
     const outline = new T.Mesh(new T.RingGeometry(.75, .758, 64).rotateX(-Math.PI / 2),
       new T.MeshBasicMaterial({ color: '#edd9a4', transparent: true, opacity: .7, depthWrite: false }));
     const marks = new T.Mesh(new T.RingGeometry(.81, .827, 32, 1, .36, Math.PI * .56).rotateX(-Math.PI / 2),
@@ -134,7 +130,7 @@ export class Renderer {
   setQuality(quality: number) {
     const profile = profiles[quality] ?? profiles[1];
     this.quality = profiles.indexOf(profile);
-    this.sun.intensity = profile.warm;
+    this.sun.intensity = profile.warm * environments[this.map].brightness;
     this.ambient.intensity = profile.ambient;
     this.fill.intensity = profile.fill;
     const shadow = this.sun.shadow;
@@ -152,22 +148,28 @@ export class Renderer {
 
   setMap(map: MapId) {
     if (map === this.map) return;
-    const forest = map === 'greenreach';
-    if (forest && !this.forest) {
-      this.forest = new T.Group();
-      buildForest(this.forest);
-      this.forestSky = buildSky(this.forest, forestHorizon, '#81a8b1');
-      this.scene.add(this.forest);
+    const environment = environments[map];
+    let world = this.worlds.get(map);
+    if (!world) {
+      const group = new T.Group();
+      let animate: World['animate'];
+      if (map === 'greenreach') buildForest(group);
+      if (map === 'neon-ward') animate = buildDistrict(group);
+      world = { group, sky: buildSky(group, environment.horizon, environment.zenith), animate };
+      this.worlds.set(map, world);
+      this.scene.add(group);
     }
+    this.world.group.visible = false;
+    this.world = world;
+    this.world.group.visible = true;
     this.map = map;
-    this.yard.visible = !forest;
-    if (this.forest) this.forest.visible = forest;
-    this.scene.background = new T.Color(forest ? forestHorizon : skyHorizon);
-    this.sun.position.copy(this.sun.target.position).addScaledVector(forest ? forestSun : sunDirection, 100);
-    this.sun.color.set(forest ? '#ffe5b2' : '#ffce8e');
-    this.ambient.color.set(forest ? '#d7ede0' : '#dadce1');
-    this.ambient.groundColor.set(forest ? '#718568' : '#b5a084');
-    this.fill.color.set(forest ? '#b8dfc9' : '#bad8f4');
+    (this.scene.background as T.Color).set(environment.horizon);
+    this.sun.position.copy(this.sun.target.position).addScaledVector(environment.direction, 100);
+    this.sun.intensity = profiles[this.quality].warm * environment.brightness;
+    this.sun.color.set(environment.sun);
+    this.ambient.color.set(environment.sky);
+    this.ambient.groundColor.set(environment.ground);
+    this.fill.color.set(environment.fill);
     const { pose, light } = showcases[map];
     this.stage.position.set(pose.x, pose.h + .004, pose.y);
     this.stageLight.position.set(light[0], light[1], light[2]);
@@ -342,19 +344,14 @@ export class Renderer {
     const dt = Math.min(50, now - this.last);
     this.last = now;
     const profile = profiles[this.quality];
-<<<<<<< Updated upstream
-    this.poseShowcase(!pov && this.canvas.clientWidth >= 850 && this.canvas.clientHeight >= 660, now, dt);
-    const forest = this.map === 'greenreach';
-    if (!forest) this.atmosphere.pose(now);
-=======
     this.poseShowcase(!pov && this.canvas.clientWidth >= 680 && this.canvas.clientHeight >= 580, now, dt);
     const environment = environments[this.map];
     const walls = abilities.walls ?? [];
     if (this.map === 'switchyard') this.atmosphere.pose(now);
->>>>>>> Stashed changes
     this.hasPOV = Boolean(pov);
     const ease = 1 - Math.exp(-dt / 72);
     const reduced = this.reducedMotion.matches;
+    this.world.animate?.(now, !reduced);
     this.adsBlend = T.MathUtils.lerp(this.adsBlend, motion?.ads ? 1 : 0, ease);
     const baseFov = 67 + (motion?.surge ? (reduced ? 2 : 8.2) : 0);
     const fov = T.MathUtils.lerp(baseFov, weapons[pov?.weapon ?? 'carbine'].fov, this.adsBlend);
@@ -387,7 +384,7 @@ export class Renderer {
       this.aimTurn.set(0, 0);
     }
     this.camera.updateMatrixWorld();
-    (forest ? this.forestSky! : this.sky).position.copy(this.camera.position);
+    this.world.sky.position.copy(this.camera.position);
     const preview = motion?.preview;
     this.targetRing.visible = Boolean(preview);
     this.aimPath.visible = Boolean(preview?.path.length);
@@ -409,13 +406,13 @@ export class Renderer {
         shape.setDrawRange(0, preview.path.length);
       }
     }
-    const tunnel = !forest && pov && pov.h < -.25;
+    const tunnel = this.map === 'switchyard' && pov && pov.h < -.25;
     const nearby = tunnel ? [...tunnelLamps].sort((a, b) => Math.abs(a.x - pov.x) - Math.abs(b.x - pov.x)) : [];
     const fog = this.scene.fog as T.FogExp2;
-    fog.color.set(tunnel ? '#302e2b' : forest ? forestHorizon : skyHorizon);
-    fog.density = tunnel ? .047 : forest ? .024 : .020;
-    this.ambient.intensity = profile.ambient * (tunnel ? .46 : forest ? 1.18 : 1);
-    this.fill.intensity = profile.fill * (tunnel ? .27 : 1);
+    fog.color.set(tunnel ? '#302e2b' : environment.horizon);
+    fog.density = tunnel ? .047 : environment.fog;
+    this.ambient.intensity = profile.ambient * (tunnel ? .46 : environment.ambient);
+    this.fill.intensity = profile.fill * (tunnel ? .27 : environment.bounce);
     for (const [index, light] of this.tunnelLights.entries()) {
       const lamp = nearby[index];
       light.intensity = lamp ? (this.quality > 0 || index === 0 ? 12 : 0) : 0;

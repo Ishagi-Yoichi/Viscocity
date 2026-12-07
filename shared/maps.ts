@@ -1,6 +1,7 @@
 import type { GroundPoint, Point } from './game.js';
 import * as switchyard from './switchyard.js';
 import * as greenreach from './greenreach.js';
+import * as neonWard from './neon-ward.js';
 
 const teamPath: Point[] = [{ x: -14.08, y: 15, h: 0 }, { x: -11, y: 15, h: 0 }, { x: -11, y: 19.5, h: 0 },
   { x: 2, y: 20, h: 0 }, { x: 12, y: 22.9, h: 0 }, { x: 20.5, y: 26.94, h: 0 }, { x: 28.8, y: 26.94, h: 0 },
@@ -23,10 +24,15 @@ export const maps = {
     copy: 'Follow forest trails, cross Fern Creek and take the high ground at Canopy Lookout.',
     ...greenreach,
   },
+  'neon-ward': {
+    name: 'Neon Ward', title: ['Neon', ' Ward'], location: 'Lower Transit District',
+    copy: 'Follow the night market alleys, cross Pulse Avenue and take the transit skywalk.',
+    ...neonWard,
+  },
 };
 
 export type MapId = keyof typeof maps;
-export const mapIds: MapId[] = ['switchyard', 'greenreach'];
+export const mapIds = Object.keys(maps) as MapId[];
 export const defaultMap: MapId = 'switchyard';
 
 export function isMapId(value: unknown): value is MapId {

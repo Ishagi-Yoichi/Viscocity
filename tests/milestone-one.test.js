@@ -473,8 +473,6 @@ test('Greenreach uses its own collision, spawns, and elevated patrols alongside 
   forest.start();
   assert.equal(forest.state().map, 'greenreach');
 });
-<<<<<<< Updated upstream
-=======
 
 test('Neon Ward connects both sides of the avenue over and under the skywalk', () => {
   const map = 'neon-ward';
@@ -599,4 +597,3 @@ test('Hardlight Wall blocks shots both ways, can be vaulted, and expires', () =>
   advance(room, wall.until - room.tick);
   assert.deepEqual(room.state().walls, []);
 });
->>>>>>> Stashed changes

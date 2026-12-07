@@ -134,8 +134,6 @@ function release() {
 }
 
 const mapOptions = node('map-options');
-<<<<<<< Updated upstream
-=======
 const previousMap = node<HTMLButtonElement>('previous-map');
 const nextMap = node<HTMLButtonElement>('next-map');
 let pendingRoomMap: MapId | undefined;
@@ -189,7 +187,6 @@ function revealCard(strip: HTMLElement, animate: boolean) {
 
 bindCarousel(mapOptions);
 
->>>>>>> Stashed changes
 for (const map of mapIds) {
   const button = document.createElement('button');
   button.type = 'button';
@@ -203,32 +200,27 @@ for (const map of mapIds) {
   const label = document.createElement('span');
   label.textContent = maps[map].name;
   button.append(thumbnail, label);
-  button.addEventListener('click', () => {
-    if (state && (state.phase !== 'lobby' || state.host !== clientId || !send({ type: 'map', map }))) return;
-    selectedMap = map;
-    remember('crossline-map', map);
-    if (!state) refreshView();
-  });
+  button.addEventListener('click', () => selectMap(map));
   mapOptions.append(button);
 }
 
 function paintMap() {
-  const map = state?.map ?? selectedMap;
+  const map = currentMap();
   const info = maps[map];
-  const canSelect = !state || state.host === clientId;
+  const canSelect = !state || (state.phase === 'lobby' && state.host === clientId);
   text(node('map-heading'), canSelect ? 'Select map' : 'Host selects map');
+  const index = mapIds.indexOf(map);
+  previousMap.disabled = !canSelect || index === 0;
+  nextMap.disabled = !canSelect || index === mapIds.length - 1;
   for (const button of mapOptions.querySelectorAll('button')) {
     const pressed = String(button.dataset.map === map);
     if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
     button.disabled = !canSelect;
   }
-<<<<<<< Updated upstream
-=======
   if (map !== scrolledMap && mapOptions.clientWidth) {
     revealCard(mapOptions, Boolean(scrolledMap));
     scrolledMap = map;
   }
->>>>>>> Stashed changes
   text(node('map-location'), info.location);
   text(node('map-title-first'), info.title[0].toUpperCase());
   text(node('map-title-last'), info.title[1].toUpperCase());
@@ -557,6 +549,7 @@ function snapshot(room: RoomState) {
   const player = self(room);
   const old = self(previous);
   const changingRoom = previous?.code !== room.code;
+  if (changingRoom || room.phase !== 'lobby' || room.host !== clientId || room.map === pendingRoomMap) pendingRoomMap = undefined;
   const newRound = room.phase === 'countdown' && previous?.phase !== 'countdown';
   if (newRound || changingRoom) {
     frames.length = 0; pending = []; feed.length = 0;

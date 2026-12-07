@@ -1,5 +1,5 @@
 import { railMembers, type Team } from './switchyard.js';
-import { defaultMap, maps, type MapId } from './maps.js';
+import { defaultMap, mapIds, maps, type MapId } from './maps.js';
 export { blocks, DEPTH, routes, spawns, WIDTH } from './switchyard.js';
 
 export const TICK_RATE = 60;
@@ -66,19 +66,11 @@ function buildCollision(blocks: Block[]) {
   return { cells, rayBlocks: blocks.flatMap(box => box.material === 'rail' ? railMembers(box) : [box]) };
 }
 
-const collision = {
-  switchyard: buildCollision(maps.switchyard.blocks),
-  greenreach: buildCollision(maps.greenreach.blocks),
-} satisfies Record<MapId, ReturnType<typeof buildCollision>>;
+const collision = new Map(mapIds.map(map => [map, buildCollision(maps[map].blocks)]));
 
-<<<<<<< Updated upstream
-function localBlocks(point: GroundPoint, map: MapId) {
-  return collision[map].cells.get(`${Math.floor(point.x / cellSize)}/${Math.floor(point.y / cellSize)}`) ?? [];
-=======
 function localBlocks(point: GroundPoint, map: MapId, walls: readonly HardlightWall[] = []) {
   const fixed = collision.get(map)!.cells.get(`${Math.floor(point.x / cellSize)}/${Math.floor(point.y / cellSize)}`) ?? [];
   return walls.length ? fixed.concat(walls) : fixed;
->>>>>>> Stashed changes
 }
 
 export const heroes = {
@@ -296,12 +288,8 @@ export function canVaultWall(origin: Point, direction: GroundPoint, walls: reado
 export function raySurface(origin: Point, dir: Point, range: number, padding = 0, phase = false, map = defaultMap,
   walls: readonly HardlightWall[] = []): { range: number; impact?: Impact } {
   let impact: Impact | undefined;
-<<<<<<< Updated upstream
-  for (const box of collision[map].rayBlocks) {
-=======
   const fixed = collision.get(map)!.rayBlocks;
   for (const box of walls.length ? fixed.concat(walls) : fixed) {
->>>>>>> Stashed changes
     if (phase && box.material === 'energy') continue;
     const interval = bounds(origin, dir, box, padding);
     if (interval && interval[0] <= range) {
