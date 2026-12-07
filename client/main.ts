@@ -418,7 +418,20 @@ function matchEffect(effect: Effect, players: Fighter[], player: Fighter | undef
 }
 
 function snapshot(room: RoomState) {
-  if (!isMapId(room.map)) room.map = defaultMap;
+  if (!isMapId(room.map)) {
+    soloRequested = false;
+    send({ type: 'leave' });
+    state = undefined;
+    pending = [];
+    frames.length = 0;
+    clearPrediction();
+    renderer?.reset();
+    if (locked()) document.exitPointerLock();
+    reset();
+    refreshView();
+    inform('The room server needs an update to support map selection. Please try again after the deployment finishes.');
+    return false;
+  }
   const now = performance.now();
   const previous = state;
   const player = self(room);
@@ -461,6 +474,7 @@ function snapshot(room: RoomState) {
   if (room.phase === 'results' && locked()) document.exitPointerLock();
   if (room.phase === 'lobby' && previous && inPreviousMatch(previous) && locked()) document.exitPointerLock();
   refreshView();
+  return true;
 }
 
 function inPreviousMatch(room: RoomState) { return room.phase === 'live' || room.phase === 'countdown'; }
@@ -479,7 +493,7 @@ function connect() {
     if (message.type === 'hello') clientId = message.id;
     if (message.type === 'joined') {
       inform('');
-      snapshot(message.state);
+      if (!snapshot(message.state)) return;
       history.replaceState({}, '', invite(message.state.code));
       if (soloRequested) send({ type: 'start', mode: 'practice' });
       soloRequested = false;
