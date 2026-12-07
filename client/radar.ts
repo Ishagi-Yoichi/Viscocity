@@ -1,6 +1,7 @@
 import { eyes, visible, WELL_RADIUS, type Fighter, type GravityField } from '../shared/game.js';
 import { creek } from '../shared/greenreach.js';
 import { defaultMap, maps, type MapId } from '../shared/maps.js';
+import { avenue } from '../shared/neon-ward.js';
 
 export class Radar {
   private map = document.createElement('canvas');
@@ -28,13 +29,17 @@ export class Radar {
     const pen = this.map.getContext('2d')!;
     pen.clearRect(0, 0, canvas.width, canvas.height);
     const forest = mapId === 'greenreach';
-    pen.fillStyle = forest ? '#18241ee8' : '#141a1ee8';
+    const district = mapId === 'neon-ward';
+    pen.fillStyle = forest ? '#18241ee8' : district ? '#1d1b2ae8' : '#141a1ee8';
     pen.fillRect(0, 0, canvas.width, canvas.height);
-    pen.fillStyle = forest ? '#344b36' : '#253036';
+    pen.fillStyle = forest ? '#344b36' : district ? '#303047' : '#253036';
     pen.fillRect(10, this.yPad, width * this.scale, depth * this.scale);
     if (forest) {
       pen.fillStyle = '#406f70';
       pen.fillRect(this.x(creek.west), this.yPad, (creek.east - creek.west) * this.scale, depth * this.scale);
+    } else if (district) {
+      pen.fillStyle = '#474659';
+      pen.fillRect(10, this.y(avenue.north), width * this.scale, (avenue.south - avenue.north) * this.scale);
     } else {
       pen.fillStyle = '#394249';
       pen.fillRect(this.x(15), this.y(14), 26 * this.scale, 15.5 * this.scale);
@@ -42,11 +47,12 @@ export class Radar {
     for (const block of blocks) {
       if (block.surface || (!forest && block.h < 0 && block.w > 9) || block.h >= 4.3 || block.height < .21) continue;
       pen.fillStyle = forest ? block.material === 'timber' ? '#c0a26d' : block.material === 'rock' ? '#87907c' : '#6d7953'
+        : district ? block.material === 'walk' && block.h > 2 ? '#7acfe5' : block.material === 'concrete' ? '#777089' : '#a488ac'
         : block.material === 'walk' && block.h > 2 ? '#b79b66'
         : block.material === 'cargo' ? '#536770' : block.h < 0 ? '#675476' : '#748087';
       pen.fillRect(this.x(block.x), this.y(block.y), Math.max(.9, block.w * this.scale), Math.max(.9, block.d * this.scale));
     }
-    if (!forest) {
+    if (mapId === 'switchyard') {
       pen.setLineDash([4, 3]);
       pen.strokeStyle = '#a477c5';
       pen.beginPath();

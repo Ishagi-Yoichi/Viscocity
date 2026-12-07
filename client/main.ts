@@ -133,6 +133,41 @@ function release() {
 }
 
 const mapOptions = node('map-options');
+const previousMap = node<HTMLButtonElement>('previous-map');
+const nextMap = node<HTMLButtonElement>('next-map');
+let pendingRoomMap: MapId | undefined;
+let scrolledMap: MapId | undefined;
+const currentMap = () => state?.phase === 'lobby' && state.host === clientId && pendingRoomMap
+  ? pendingRoomMap : state?.map ?? selectedMap;
+
+function selectMap(map: MapId) {
+  if (currentMap() === map) return;
+  if (state) {
+    if (state.phase !== 'lobby' || state.host !== clientId || !send({ type: 'map', map })) return;
+    pendingRoomMap = map;
+  }
+  selectedMap = map;
+  remember('crossline-map', map);
+  paintMap();
+}
+
+function stepMap(direction: number) {
+  const map = mapIds[mapIds.indexOf(currentMap()) + direction];
+  if (map) selectMap(map);
+}
+
+previousMap.addEventListener('click', () => stepMap(-1));
+nextMap.addEventListener('click', () => stepMap(1));
+mapOptions.addEventListener('wheel', event => {
+  if (Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+  const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? mapOptions.clientWidth : 1;
+  const limit = mapOptions.scrollWidth - mapOptions.clientWidth;
+  const delta = event.deltaY * unit;
+  if (limit <= 0 || (delta < 0 ? mapOptions.scrollLeft <= 0 : mapOptions.scrollLeft >= limit - 1)) return;
+  event.preventDefault();
+  mapOptions.scrollLeft += delta;
+}, { passive: false });
+
 for (const map of mapIds) {
   const button = document.createElement('button');
   button.type = 'button';
@@ -146,24 +181,31 @@ for (const map of mapIds) {
   const label = document.createElement('span');
   label.textContent = maps[map].name;
   button.append(thumbnail, label);
-  button.addEventListener('click', () => {
-    if (state && (state.phase !== 'lobby' || state.host !== clientId || !send({ type: 'map', map }))) return;
-    selectedMap = map;
-    remember('crossline-map', map);
-    if (!state) refreshView();
-  });
+  button.addEventListener('click', () => selectMap(map));
   mapOptions.append(button);
 }
 
 function paintMap() {
-  const map = state?.map ?? selectedMap;
+  const map = currentMap();
   const info = maps[map];
-  const canSelect = !state || state.host === clientId;
+  const canSelect = !state || (state.phase === 'lobby' && state.host === clientId);
   text(node('map-heading'), canSelect ? 'Select map' : 'Host selects map');
+  const index = mapIds.indexOf(map);
+  previousMap.disabled = !canSelect || index === 0;
+  nextMap.disabled = !canSelect || index === mapIds.length - 1;
   for (const button of mapOptions.querySelectorAll('button')) {
     const pressed = String(button.dataset.map === map);
     if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
     button.disabled = !canSelect;
+  }
+  if (map !== scrolledMap && mapOptions.clientWidth) {
+    const card = mapOptions.querySelector<HTMLButtonElement>('[aria-pressed="true"]')!;
+    const strip = mapOptions.getBoundingClientRect();
+    const tile = card.getBoundingClientRect();
+    const offset = tile.left < strip.left ? tile.left - strip.left : Math.max(0, tile.right - strip.right);
+    const animate = scrolledMap && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    mapOptions.scrollTo({ left: mapOptions.scrollLeft + offset, behavior: animate ? 'smooth' : 'instant' });
+    scrolledMap = map;
   }
   text(node('map-location'), info.location);
   text(node('map-title-first'), info.title[0].toUpperCase());
@@ -468,6 +510,7 @@ function snapshot(room: RoomState) {
   const player = self(room);
   const old = self(previous);
   const changingRoom = previous?.code !== room.code;
+  if (changingRoom || room.phase !== 'lobby' || room.host !== clientId || room.map === pendingRoomMap) pendingRoomMap = undefined;
   const newRound = room.phase === 'countdown' && previous?.phase !== 'countdown';
   if (newRound || changingRoom) {
     frames.length = 0; pending = []; feed.length = 0;
