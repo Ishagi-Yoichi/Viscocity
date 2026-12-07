@@ -473,3 +473,130 @@ test('Greenreach uses its own collision, spawns, and elevated patrols alongside 
   forest.start();
   assert.equal(forest.state().map, 'greenreach');
 });
+<<<<<<< Updated upstream
+=======
+
+test('Neon Ward connects both sides of the avenue over and under the skywalk', () => {
+  const map = 'neon-ward';
+  const north = heading(-Math.PI / 2);
+  near(rayLimit({ x: 29.5, y: 22, h: 1.59 }, north, 7, map), 7);
+  near(rayLimit({ x: 29.5, y: 22, h: 2 }, heading(0, Math.PI / 2), 2, map), .73);
+  for (const [y, direction] of [[4, 1], [39, -1]]) {
+    let player = standing({ x: 29.5, y, h: 0 });
+    for (let tick = 0; tick < 125; tick++) {
+      player = walk(player, { ...neutralInput(), y: direction }, SPEED, false, undefined, map);
+    }
+    near(player.h, 3);
+    assert.ok(player.y > 12 && player.y < 31);
+  }
+  const room = new Room('NEON09', 'pilot', map);
+  room.add('pilot', 'Pilot', 'volt');
+  room.start();
+  assert.equal(room.state().map, map);
+  const sentinel = room.players.get('bot-1');
+  let crossed = false;
+  for (let tick = 0; tick < 1300; tick++) {
+    room.step();
+    crossed ||= sentinel.h > 2.9 && sentinel.y > 26;
+  }
+  assert.ok(crossed);
+});
+
+test('Ghostwire slides low in the movement direction and sends a running, audible decoy', () => {
+  const room = new Room('GHOST1', 'ghost', 'neon-ward');
+  room.add('ghost', 'Ghostwire', 'ghostwire');
+  room.add('other', 'Opponent', 'volt');
+  room.start('duel');
+  advance(room, 230);
+  const [ghost, other] = room.humans;
+  Object.assign(ghost, standing({ x: -5, y: 22, h: 0 }));
+  Object.assign(other, standing({ x: 40, y: 22, h: 0 }));
+  room.effects = [];
+  room.enqueue(ghost.id, { ...neutralInput(1), y: 1, shift: true });
+  room.step();
+  assert.ok(ghost.low && ghost.vy > SPEED);
+  assert.ok(rayFighter({ x: -8, y: ghost.y, h: 1.59 }, east, ghost) === Infinity);
+  assert.ok(rayFighter({ x: -8, y: ghost.y, h: .7 }, east, ghost) < 4);
+  advance(room, 26);
+  near(ghost.x, -5);
+  assert.ok(ghost.y > 26);
+  assert.ok(room.effects.some(effect => effect.kind === 'slip'));
+  const steps = room.effects.filter(effect => effect.kind === 'footstep' && effect.owner === ghost.id);
+  assert.ok(steps.length > 0 && steps.every(effect => effect.muffled));
+  advance(room, 16);
+  assert.ok(!ghost.low);
+
+  Object.assign(ghost, standing({ x: -5, y: 22, h: 0 }));
+  room.enqueue(ghost.id, { ...neutralInput(2), ability: true });
+  room.step();
+  const [signal] = room.state().decoys;
+  assert.equal(signal.owner, ghost.id);
+  assert.equal(room.state().players.length, 2);
+  advance(room, 42);
+  assert.ok(room.state().decoys[0].x > signal.x + 2);
+  assert.ok(room.effects.some(effect => effect.kind === 'footstep' && effect.owner === 'decoy-ghost'));
+  advance(room, signal.until - room.tick);
+  assert.deepEqual(room.state().decoys, []);
+});
+
+test('Bulwark guards against frontal damage and drops the brace when raising the weapon', () => {
+  const room = new Room('BRACE1', 'bulwark', 'neon-ward');
+  room.add('bulwark', 'Bulwark', 'bulwark');
+  room.add('shooter', 'Shooter', 'volt');
+  room.start('duel');
+  advance(room, 230);
+  const [bulwark, shooter] = room.humans;
+  Object.assign(bulwark, standing({ x: 12, y: 22.5, h: 0 }), { guard: 0 });
+  Object.assign(shooter, standing({ x: 22, y: 22.5, h: 0 }), { guard: 0 });
+  room.enqueue(bulwark.id, { ...neutralInput(1), shift: true });
+  advance(room, 22);
+  assert.ok(bulwark.bracing && bulwark.x > 14 && bulwark.x < 15.4);
+  room.enqueue(shooter.id, { ...neutralInput(1), aim: Math.PI, fire: true });
+  room.step();
+  assert.equal(bulwark.hp, 86);
+  room.enqueue(shooter.id, neutralInput(2));
+  advance(room, 8);
+  Object.assign(shooter, standing({ x: 8, y: 22.5, h: 0 }));
+  room.enqueue(shooter.id, { ...neutralInput(3), fire: true });
+  room.step();
+  assert.equal(bulwark.hp, 61);
+  room.enqueue(bulwark.id, { ...neutralInput(2), ads: true });
+  room.step();
+  assert.ok(!bulwark.bracing && bulwark.ads);
+});
+
+test('Hardlight Wall blocks shots both ways, can be vaulted, and expires', () => {
+  const map = 'neon-ward';
+  const room = new Room('WALL09', 'bulwark', map);
+  room.add('bulwark', 'Bulwark', 'bulwark');
+  room.add('other', 'Opponent', 'volt');
+  room.start('duel');
+  advance(room, 230);
+  const [bulwark, other] = room.humans;
+  Object.assign(bulwark, standing({ x: 12, y: 22.5, h: 0 }));
+  Object.assign(other, standing({ x: 14.65, y: 22.5, h: 0 }));
+  room.enqueue(bulwark.id, { ...neutralInput(1), ability: true });
+  room.step();
+  assert.equal(room.state().walls.length, 0);
+  assert.equal(bulwark.ability, 0);
+  Object.assign(other, standing({ x: 22, y: 22.5, h: 0 }));
+  room.enqueue(bulwark.id, { ...neutralInput(2), ability: true });
+  room.step();
+  const [wall] = room.state().walls;
+  assert.equal(wall.owner, bulwark.id);
+  for (const [shooter, direction] of [[bulwark, east], [other, heading(Math.PI)]]) {
+    const hit = combatRay(eyes(shooter), direction, 20, shooter.id, room.humans, false, undefined, map, [wall]);
+    assert.equal(hit.impact.material, 'hardlight');
+    assert.equal(hit.target, undefined);
+  }
+  let runner = standing(bulwark);
+  const move = { ...neutralInput(), x: 1 };
+  for (let tick = 0; tick < 44; tick++) runner = walk(runner, move, SPEED, false, undefined, map, [wall]);
+  assert.ok(runner.x < wall.x && runner.h === 0);
+  runner = walk(runner, { ...move, jump: true }, SPEED, false, undefined, map, [wall]);
+  for (let tick = 0; tick < 64; tick++) runner = walk(runner, move, SPEED, false, undefined, map, [wall]);
+  assert.ok(runner.x > wall.x + wall.w + 1);
+  advance(room, wall.until - room.tick);
+  assert.deepEqual(room.state().walls, []);
+});
+>>>>>>> Stashed changes

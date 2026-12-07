@@ -186,7 +186,7 @@ input::placeholder { color: #a8aca9; }
 .primary:hover:not(:disabled) { background: #ffe1aa; }
 .secondary:hover:not(:disabled), .sound:hover { background: #354449; }
 .party .secondary { min-height: 36px; white-space: nowrap; }
-.heroes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.heroes { gap: 8px; }
 .hero {
   position: relative;
   display: grid;
@@ -194,6 +194,7 @@ input::placeholder { color: #a8aca9; }
   align-items: center;
   gap: clamp(3px, .65vw, 12px);
   width: 100%;
+  flex: 0 0 calc((100% - 8px) / 2);
   min-width: 0;
   padding: 5px 9px 5px 4px;
   min-height: 98px;
@@ -204,6 +205,7 @@ input::placeholder { color: #a8aca9; }
   border-radius: 3px;
 }
 .hero:hover { border-color: color-mix(in srgb, var(--hero), #67747c 40%); }
+.hero:focus-visible { outline-offset: -2px; }
 .hero[aria-pressed=true] {
   border-color: var(--hero);
   background: radial-gradient(ellipse at 26% 22%, color-mix(in srgb, var(--hero), transparent 75%), transparent 95%), #1a1b20;
@@ -217,7 +219,7 @@ input::placeholder { color: #a8aca9; }
 }
 .hero svg { color: var(--hero); width: clamp(41px, 5vw, 79px); height: auto; display: block; }
 .hero-copy { display: grid; gap: 4px; }
-.hero-copy strong { font: 780 clamp(17px, 1.6vw, 23px) / 1 var(--display); letter-spacing: .035em; text-transform: uppercase; }
+.hero-copy strong { font: 780 clamp(13px, 1.55vw, 23px) / 1 var(--display); letter-spacing: .035em; text-transform: uppercase; overflow-wrap: anywhere; }
 .hero[aria-pressed=true] strong { color: var(--hero); }
 .hero-copy small { color: #ccc9bf; font-size: 11px; line-height: 1.2; overflow-wrap: anywhere; }
 .room-key { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 7px; margin-bottom: 7px; }
@@ -271,9 +273,39 @@ input::placeholder { color: #a8aca9; }
 .notice { color: #ffdbb1; font-size: 12px; line-height: 1.35; margin: 8px 0 0; overflow-wrap: anywhere; }
 .notice:empty { display: none; }
 .deployment { display: flex; flex-direction: column; align-items: stretch; }
+<<<<<<< Updated upstream
 .map-select { margin: 0 0 12px; }
 .map-select h3 { margin: 0 0 6px; }
 .map-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+=======
+.map-select { margin: 0 0 6px; }
+.map-heading { margin-bottom: 6px; }
+.carousel-arrows { display: flex; gap: 4px; }
+.carousel-arrows button {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  color: var(--amber);
+  background: #192124;
+}
+.carousel-arrows button:enabled:hover { border-color: var(--amber); background: #2c302f; }
+.carousel-arrows button:disabled { opacity: .38; }
+.carousel-arrows svg { width: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.carousel-strip {
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0 4px;
+  scrollbar-width: thin;
+  scrollbar-color: #88734f #191e20;
+  overscroll-behavior-inline: contain;
+}
+.map-options { gap: 6px; }
+>>>>>>> Stashed changes
 .map-option {
   display: grid;
   grid-template-rows: 1fr auto;
@@ -395,6 +427,8 @@ kbd { font: 750 10px var(--mono); padding: 2px 4px; border: 1px solid #c4c9c15c;
 .ability-fx.overdrive::before { opacity: .95; animation: surge-edges 340ms linear infinite alternate; }
 .ability-fx::after { background: radial-gradient(ellipse at center, transparent 54%, #49257766 80%, #211044d6); }
 .ability-fx.gravity::after { opacity: 1; }
+.ability-fx.braced { box-shadow: inset 0 -28px 75px -32px #ff975a9c; }
+.vault-tip { position: absolute; top: calc(50% + 42px); left: 50%; transform: translateX(-50%); font: 650 12px var(--mono); white-space: nowrap; }
 @keyframes surge-edges { from { transform: scale(1) rotate(-1deg); } to { transform: scale(1.14) rotate(2deg); } }
 .announcement {
   position: absolute;

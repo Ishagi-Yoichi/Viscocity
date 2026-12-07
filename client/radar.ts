@@ -1,4 +1,4 @@
-import { eyes, visible, WELL_RADIUS, type Fighter, type GravityField } from '../shared/game.js';
+import { DECOY_RADAR_TICKS, eyes, visible, WELL_RADIUS, type Decoy, type Fighter, type GravityField, type HardlightWall } from '../shared/game.js';
 import { creek } from '../shared/greenreach.js';
 import { defaultMap, maps, type MapId } from '../shared/maps.js';
 
@@ -63,12 +63,14 @@ export class Radar {
   private x(value: number) { return 10 + (value - maps[this.mapId ?? defaultMap].minX) * this.scale; }
   private y(value: number) { return this.yPad + (value - maps[this.mapId ?? defaultMap].minY) * this.scale; }
 
-  draw(now: number, tick: number, player: Fighter, players: Fighter[], fields: GravityField[]) {
+  draw(now: number, tick: number, player: Fighter, players: Fighter[], fields: GravityField[], decoys: Decoy[], walls: HardlightWall[]) {
     if (now - this.last < 48) return;
     this.last = now;
     const pen = this.pen;
     pen.clearRect(0, 0, this.canvas.width, this.canvas.height);
     pen.drawImage(this.map, 0, 0);
+    pen.fillStyle = '#ffa578';
+    for (const wall of walls) pen.fillRect(this.x(wall.x), this.y(wall.y), Math.max(1.4, wall.w * this.scale), Math.max(1.4, wall.d * this.scale));
     for (const field of fields) {
       if (field.until <= tick) continue;
       pen.beginPath();
@@ -80,12 +82,19 @@ export class Radar {
       if (!other.hp || other.id === player.id) continue;
       const ally = player.team && player.team === other.team;
       const range = Math.hypot(other.x - player.x, other.y - player.y, other.h - player.h);
-      const spotted = range < 24 && visible(eyes(player), eyes(other), this.mapId);
+      const spotted = range < 24 && visible(eyes(player), eyes(other), this.mapId, walls);
       const firing = range < 29 && tick - other.lastShot < 54 && Math.abs(other.h - player.h) < 2.9;
       if (!ally && !spotted && !firing) continue;
       pen.beginPath();
       pen.arc(this.x(other.x), this.y(other.y), ally ? 3.7 : 3.2, 0, Math.PI * 2);
       pen.fillStyle = ally ? '#74d8ff' : '#f38b77'; pen.fill();
+    }
+    for (const decoy of decoys) {
+      if (decoy.owner === player.id || (player.team && player.team === decoy.team) || tick >= decoy.at + DECOY_RADAR_TICKS
+        || Math.hypot(decoy.x - player.x, decoy.y - player.y, decoy.h - player.h) >= 29) continue;
+      pen.beginPath();
+      pen.arc(this.x(decoy.x), this.y(decoy.y), 3.2, 0, Math.PI * 2);
+      pen.fillStyle = '#f38b77'; pen.fill();
     }
     pen.save();
     pen.translate(this.x(player.x), this.y(player.y));

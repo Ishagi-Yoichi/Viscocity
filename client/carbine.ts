@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { RELOAD_STAGES, type Weapon } from '../shared/game.js';
+import { RELOAD_STAGES, type Hero, type Weapon } from '../shared/game.js';
 import { Parts, segment, shadowTexture } from './model-parts.js';
 
 const material = new T.MeshPhongMaterial({ color: '#ffffff', vertexColors: true, specular: '#575959', shininess: 43 });
@@ -147,13 +147,15 @@ export class Carbine {
     map: shadowTexture((x, y) => Math.max(0, 1 - Math.hypot(x, y)) ** 2.6, 255),
     color: '#ffc182', blending: T.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false,
   }));
-  private gloves = [new T.Mesh(glove(true), textile), new T.Mesh(glove(false), textile)];
+  private uniform = textile.clone();
+  private gloves = [new T.Mesh(glove(true), this.uniform), new T.Mesh(glove(false), this.uniform)];
   private sleeves: T.Mesh[];
   private wrists = [new T.Vector3(), new T.Vector3()];
   private elbows = [new T.Vector3(-.235, -.169, .125), new T.Vector3(.181, -.178, .343)];
   private gait = 0;
   private running = 0;
   private channel = 0;
+  private lowered = 0;
   private sway = new T.Vector2();
   private bodyMesh: T.Mesh;
   private sniperMesh = new T.Mesh(sniperBody(), material);
@@ -161,10 +163,11 @@ export class Carbine {
   private sniperMag = new T.Mesh(new Parts().chamfer(ink, 0, -.039, 0, .082, .115, .128).finish(), material);
   private lens: T.Mesh;
   private equipped: Weapon = 'carbine';
+  private hero: Hero = 'volt';
 
   constructor(scene: T.Scene) {
     const cuff = sleeve();
-    this.sleeves = [new T.Mesh(cuff, textile), new T.Mesh(cuff, textile)];
+    this.sleeves = [new T.Mesh(cuff, this.uniform), new T.Mesh(cuff, this.uniform)];
     this.muzzle.position.set(0, .008, -.834);
     this.flashHalo.position.z = -.02;
     this.muzzle.add(this.flash, this.flashHalo);
@@ -181,7 +184,11 @@ export class Carbine {
     scene.add(this.root);
     this.flash.visible = this.flashHalo.visible = false;
   }
-  equip(weapon: Weapon) {
+  equip(weapon: Weapon, hero: Hero) {
+    if (hero !== this.hero) {
+      this.hero = hero;
+      this.uniform.color.set(hero === 'ghostwire' ? '#79cbbc' : hero === 'bulwark' ? '#ecaa86' : '#ffffff');
+    }
     if (weapon === this.equipped) return;
     this.equipped = weapon;
     const sniper = weapon === 'sniper';
@@ -192,16 +199,17 @@ export class Carbine {
   }
 
   reset() {
-    this.gait = this.running = this.channel = 0;
+    this.gait = this.running = this.channel = this.lowered = 0;
     this.sway.set(0, 0);
   }
 
   pose(now: number, dt: number, elapsedShot: number, moving: number, sprint: number, progress: number, aspect: number,
-    turn: T.Vector2, quality: number, stride: number, arc: boolean, ads: number) {
+    turn: T.Vector2, quality: number, stride: number, arc: boolean, ads: number, lower = 0) {
     const soften = 1 - Math.exp(-dt / 87);
     this.gait = T.MathUtils.lerp(this.gait, moving, soften);
     this.running = T.MathUtils.lerp(this.running, Math.min(1, moving) * sprint * (arc ? .28 : 1), soften);
     this.channel = T.MathUtils.lerp(this.channel, Number(arc), 1 - Math.exp(-dt / 56));
+    this.lowered = T.MathUtils.lerp(this.lowered, lower, 1 - Math.exp(-dt / 50));
     const gait = stride * Math.PI;
     const ease = T.MathUtils.smoothstep;
     const [unlatch, magOut, seat, chamber] = RELOAD_STAGES;
@@ -216,9 +224,9 @@ export class Carbine {
     this.sway.lerp(turn, 1 - Math.exp(-dt / 49));
     const breath = Math.sin(now * .003) * .003 * (1 - this.gait);
     this.root.position.set(.247 - narrow * .083 + Math.sin(gait) * this.gait * .016 + this.running * .038 + this.channel * .015,
-      -.254 + Math.cos(gait * 2) * this.gait * .012 - dip * .078 - this.running * .082 + breath - this.channel * .058,
+      -.254 + Math.cos(gait * 2) * this.gait * .012 - dip * .078 - this.running * .082 + breath - this.channel * .058 - this.lowered * .16,
       -.31 + recoil * .104 - rebound * .021);
-    this.root.rotation.set(this.sway.y + recoil * .165 - rebound * .12 - dip * .19 - this.running * .235 - this.channel * .11,
+    this.root.rotation.set(this.sway.y + recoil * .165 - rebound * .12 - dip * .19 - this.running * .235 - this.channel * .11 - this.lowered * .28,
       -.068 + this.sway.x - dip * .20 - this.running * .26 - this.channel * .13,
       -.047 - this.sway.x * .42 - dip * .39 - this.running * .24);
     this.mag.position.set(-release * .065, -.057 - release * .29, -.137 + release * .084);

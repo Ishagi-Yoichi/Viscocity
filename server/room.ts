@@ -1,7 +1,8 @@
 import {
   BEAM_INTERVAL, BEAM_RANGE, BEAM_TICKS, HP, KILL_GOAL, TEAM_GOAL, MATCH_TICKS, RESPAWN_TICKS, SPAWN_GUARD, TICK_RATE,
-  advanceOrb, combatRay, distance, eyes, fighterEyes, gravityPull, heading, neutralInput, shotDirection, standing, stepControls, visible, walk, weapons,
-  type Effect, type Fighter, type GravityField, type GravityOrb, type Hero, type Weapon, type Input, type Mode, type Phase, type Point,
+  advanceDecoy, advanceOrb, bracedDamage, canVaultWall, combatRay, distance, eyes, fighterEyes, gravityPull, headHeight, heading, neutralInput,
+  raySurface, shotDirection, standing, stepControls, visible, walk, wallOverlapsPlayer, weapons,
+  type Decoy, type Effect, type Fighter, type GravityField, type GravityOrb, type HardlightWall, type Hero, type Weapon, type Input, type Mode, type Phase, type Point,
   type RoomState, type Telegraph,
 } from '../shared/game.js';
 import { defaultMap, maps, type MapId } from '../shared/maps.js';
@@ -36,6 +37,8 @@ export class Room {
   private orbs: GravityOrb[] = [];
   private fields: GravityField[] = [];
   private beams: Telegraph[] = [];
+  private decoys: Decoy[] = [];
+  private walls: HardlightWall[] = [];
 
   constructor(public readonly code: string, public host: string, public map: MapId = defaultMap) {}
 
@@ -82,6 +85,8 @@ export class Room {
     this.orbs = this.orbs.filter(orb => orb.owner !== id);
     this.fields = this.fields.filter(field => field.owner !== id);
     this.beams = this.beams.filter(beam => beam.owner !== id);
+    this.decoys = this.decoys.filter(decoy => decoy.owner !== id);
+    this.walls = this.walls.filter(wall => wall.owner !== id);
     if (this.host === id) this.host = this.humans[0]?.id ?? '';
     if (this.phase === 'lobby') this.mode = this.lobbyMode();
     if (this.phase === 'live' || this.phase === 'countdown') {
@@ -154,10 +159,13 @@ export class Room {
     for (const player of this.players.values()) {
       player.boost = player.arcUntil = 0;
       player.phaseCast = undefined;
+      player.maneuver = player.bracing = player.low = undefined;
     }
     this.orbs = [];
     this.fields = [];
     this.beams = [];
+    this.decoys = [];
+    this.walls = [];
   }
 
   lobby() {
@@ -174,6 +182,8 @@ export class Room {
     this.orbs = [];
     this.fields = [];
     this.beams = [];
+    this.decoys = [];
+    this.walls = [];
     this.effects = [];
     this.winners = [];
   }
@@ -183,12 +193,14 @@ export class Room {
     const opponents = [...this.players.values()].filter(other => other !== player && other.hp > 0);
     const rank = (point: Point) => opponents.reduce((closest, other) =>
       Math.min(closest, distance(point, other) - (player.team && other.team === player.team ? 1.2
-        : visible(eyes(point), eyes(other), this.map) ? 12 : 0)), 120);
+        : visible(eyes(point), eyes(other), this.map, this.walls) ? 12 : 0)), 120)
+      - (this.walls.some(wall => wallOverlapsPlayer(wall, point)) ? 200 : 0);
     const point = player.route !== undefined && this.mode === 'practice' ? { ...routes[player.route][0], aim: Math.PI }
       : this.mode === 'practice' ? soloSpawn : [...(this.mode === 'teams' && player.team ? teamSpawns[player.team] : spawns)].sort((a, b) => rank(b) - rank(a))[0];
+    this.walls = this.walls.filter(wall => !wallOverlapsPlayer(wall, point));
     Object.assign(player, standing(point), {
       aim: point.aim, hp: HP, ammo: weapons[player.weapon].mag, ads: false, lastShot: -1000, respawn: 0, reload: 0, reloadStart: 0, shift: 0, ability: 0,
-      boost: 0, arcUntil: 0, pitch: 0, phaseCast: undefined,
+      boost: 0, arcUntil: 0, pitch: 0, phaseCast: undefined, low: undefined, bracing: undefined, maneuver: undefined,
       nextShot: this.tick + (player.dummy ? 38 : 0), guard: player.dummy ? 0 : this.tick + SPAWN_GUARD,
       waypoint: this.mode === 'teams' ? 0 : 1,
     });
@@ -199,13 +211,13 @@ export class Room {
     this.fx('spawn', player.id, player);
   }
 
-  private fx(kind: Effect['kind'], owner: string, point: Point, detail: Partial<Pick<Effect, 'end' | 'target' | 'impact' | 'input' | 'weapon'>> = {}) {
+  private fx(kind: Effect['kind'], owner: string, point: Point, detail: Partial<Pick<Effect, 'end' | 'target' | 'impact' | 'input' | 'weapon' | 'muffled'>> = {}) {
     this.effects.push({ kind, owner, x: point.x, y: point.y, h: point.h, at: this.tick, ...detail });
   }
 
   private damage(owner: Player, target: Player, amount: number, impact: Point) {
     if (target.guard > this.tick || target.hp <= 0 || (this.mode === 'teams' && owner.team && owner.team === target.team)) return;
-    target.hp = Math.max(0, target.hp - amount);
+    target.hp = Math.max(0, target.hp - bracedDamage(target, owner, amount));
     const detail = { target: target.id, end: eyes(owner) };
     if (target.hp > 0) {
       this.fx('hit', owner.id, impact, detail);
@@ -217,6 +229,7 @@ export class Room {
     target.respawn = this.tick + RESPAWN_TICKS;
     target.boost = target.arcUntil = 0;
     target.phaseCast = undefined;
+    target.maneuver = target.bracing = target.low = undefined;
     target.reload = target.reloadStart = 0;
     this.fx('elim', owner.id, impact, detail);
   }
@@ -224,7 +237,7 @@ export class Room {
   private shot(player: Player) {
     const origin = fighterEyes(player);
     const hit = combatRay(origin, shotDirection(player, player.ack), weapons[player.weapon].range, player.id, this.players.values(),
-      player.dummy && this.mode !== 'teams', this.mode === 'teams' ? player.team : undefined, this.map);
+      player.dummy && this.mode !== 'teams', this.mode === 'teams' ? player.team : undefined, this.map, this.walls);
     if (player.dummy) player.nextShot = this.tick + 88;
     player.lastShot = this.tick;
     this.fx('shot', player.id, origin, { end: hit.end, impact: hit.impact, input: player.ack, weapon: player.weapon });
@@ -232,26 +245,32 @@ export class Room {
   }
 
   private bot(player: Player, route: Point[]) {
-    const human = this.mode === 'teams'
-      ? [...this.players.values()].filter(other => other.team !== player.team && other.hp > 0 && distance(player, other) < 28
-        && visible(eyes(player), eyes(other), this.map)).sort((a, b) => distance(player, a) - distance(player, b))[0]
-      : this.humans[0];
-    const spotsPlayer = human && human.hp > 0 && distance(player, human) < (this.mode === 'teams' ? 28 : 17) && visible(eyes(player), eyes(human), this.map);
+    const enemies = this.mode === 'teams' ? [...this.players.values()].filter(other => other.team !== player.team) : this.humans;
+    const candidates = [...enemies.filter(other => other.hp > 0), ...this.decoys.filter(decoy => !player.team || decoy.team !== player.team)];
+    const target = candidates.filter(other => distance(player, other) < (this.mode === 'teams' ? 28 : 17)
+      && visible(eyes(player), eyes(other), this.map, this.walls)).sort((a, b) => distance(player, a) - distance(player, b))[0];
     const waypoint = route[player.waypoint];
     const bearing = Math.atan2(waypoint.y - player.y, waypoint.x - player.x);
     if (distance(player, waypoint) < .48) player.waypoint = (player.waypoint + 1) % route.length;
-    const speed = spotsPlayer ? 1.65 : 3.2;
-    Object.assign(player, walk(player, { ...neutralInput(), x: Math.cos(bearing), y: Math.sin(bearing) }, speed,
-      false, gravityPull(player, this.fields, this.tick), this.map));
-    if (!spotsPlayer) {
+    const direction = heading(bearing);
+    const speed = target ? 1.65 : 3.2;
+    Object.assign(player, walk(player, { ...neutralInput(), ...direction, jump: canVaultWall(player, direction, this.walls) }, speed,
+      false, gravityPull(player, this.fields, this.tick), this.map, this.walls));
+    if (!target) {
       player.aim = bearing;
       player.pitch = 0;
       return false;
     }
-    const range = Math.hypot(human.x - player.x, human.y - player.y);
-    player.aim = Math.atan2(human.y - player.y, human.x - player.x) + Math.sin(this.tick * .34) * .028;
-    player.pitch = Math.atan2(human.h - player.h - .2, range);
+    const range = Math.hypot(target.x - player.x, target.y - player.y);
+    player.aim = Math.atan2(target.y - player.y, target.x - player.x) + Math.sin(this.tick * .34) * .028;
+    player.pitch = Math.atan2(eyes(target).h - eyes(player).h - .2, range);
     return player.nextShot <= this.tick;
+  }
+
+  private footsteps(before: { stride: number }, after: Decoy | Fighter, owner: string) {
+    if (!after.grounded || Math.floor(after.stride) <= Math.floor(before.stride)) return;
+    const surface = raySurface({ ...after, h: after.h + .04 }, { x: 0, y: 0, h: -1 }, .18, 0, false, this.map, this.walls);
+    this.fx('footstep', owner, after, { impact: surface.impact, muffled: after.low });
   }
 
   private updatePlayer(player: Player) {
@@ -270,8 +289,10 @@ export class Room {
       player.ack = next.seq;
       player.input = next;
     }
-    const controls = stepControls({ ...player, team: this.mode === 'teams' ? player.team : undefined }, input, this.tick, this.fields, this.map);
+    const controls = stepControls({ ...player, team: this.mode === 'teams' ? player.team : undefined }, input, this.tick, this.fields, this.map,
+      this.walls, this.players.values());
     controls.player.team = player.team;
+    if (player.hero === 'ghostwire') this.footsteps(player, controls.player, player.id);
     Object.assign(player, controls.player);
     if (controls.surged) this.fx('surge', player.id, player);
     if (controls.phased) this.fx('phase', player.id, controls.phased.from, { end: controls.phased.end });
@@ -279,6 +300,15 @@ export class Room {
     if (controls.orb) {
       this.orbs.push(controls.orb);
       this.fx('orb', player.id, controls.orb);
+    }
+    if (controls.maneuverStarted) this.fx(controls.maneuverStarted === 'slide' ? 'slip' : 'brace', player.id, player);
+    if (controls.decoy) {
+      this.decoys.push(controls.decoy);
+      this.fx('decoy', player.id, controls.decoy);
+    }
+    if (controls.wall) {
+      this.walls.push(controls.wall);
+      this.fx('hardlight', player.id, controls.wall);
     }
     return controls.fired;
   }
@@ -292,6 +322,12 @@ export class Room {
     }
     if (this.phase !== 'live') return;
     this.fields = this.fields.filter(field => field.until > this.tick);
+    this.walls = this.walls.filter(wall => wall.until > this.tick);
+    this.decoys = this.decoys.filter(decoy => decoy.until > this.tick).map(decoy => {
+      const next = advanceDecoy(decoy, this.map, this.walls);
+      this.footsteps(decoy, next, `decoy-${decoy.owner}`);
+      return next;
+    });
     const firing = [...this.players.values()].filter(player => this.updatePlayer(player));
     const shots = firing.map(player => ({ player, hit: this.shot(player) }));
     const arcs = [];
@@ -300,20 +336,20 @@ export class Room {
       if (!player.hp || player.arcUntil <= this.tick) continue;
       const source = fighterEyes(player);
       const hit = combatRay(source, heading(player.aim, player.pitch), BEAM_RANGE, player.id, this.players.values(), false,
-        this.mode === 'teams' ? player.team : undefined, this.map);
+        this.mode === 'teams' ? player.team : undefined, this.map, this.walls);
       const start = player.arcUntil - BEAM_TICKS;
       this.beams.push({ ...source, kind: 'arc', owner: player.id, at: start, until: player.arcUntil, end: hit.end, impact: hit.impact });
       if ((this.tick - start) % BEAM_INTERVAL === 0) arcs.push({ player, hit });
     }
     for (const { player, hit } of shots) if (hit.target) {
       const rifle = weapons[player.weapon];
-      this.damage(player, hit.target, player.dummy ? 12 : hit.end.h - hit.target.h > 1.48 ? rifle.head : rifle.damage, hit.end);
+      this.damage(player, hit.target, player.dummy ? 12 : hit.end.h - hit.target.h > headHeight(hit.target) ? rifle.head : rifle.damage, hit.end);
     }
     for (const { player, hit } of arcs) if (hit.target) this.damage(player, hit.target, 7, hit.end);
     for (let index = this.orbs.length - 1; index >= 0; index--) {
       const orb = this.orbs[index];
       if (orb.at === this.tick) continue;
-      const result = advanceOrb(orb, this.tick, this.map);
+      const result = advanceOrb(orb, this.tick, this.map, this.walls);
       if (result.orb) this.orbs[index] = result.orb;
       if (result.field) {
         this.orbs.splice(index, 1);
@@ -335,7 +371,8 @@ export class Room {
       code: this.code, host: this.host, map: this.map, mode: this.mode, phase: this.phase, tick: this.tick, ends: this.ends,
       players: [...this.players.values()].map(({ input, queue, received, inputAt, route, waypoint, teamRoute, ...fighter }) =>
         this.mode === 'teams' || this.phase === 'lobby' ? fighter : { ...fighter, team: undefined }),
-      tells, orbs: this.orbs, fields: this.fields, effects: this.effects, winners: this.winners, scores: { ...this.scores },
+      tells, orbs: this.orbs, fields: this.fields, decoys: this.decoys, walls: this.walls,
+      effects: this.effects, winners: this.winners, scores: { ...this.scores },
     };
   }
 }

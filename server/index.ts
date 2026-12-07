@@ -3,7 +3,7 @@ import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
-import { STEP, clamp, type Hero, type Input } from '../shared/game.js';
+import { STEP, clamp, isHero, type Input } from '../shared/game.js';
 import { isMapId } from '../shared/maps.js';
 import { ROOM_CAP } from '../shared/switchyard.js';
 import { Room } from './room.js';
@@ -75,7 +75,7 @@ function parseInput(packet: Record<string, unknown>): Input | undefined {
 
 function message(session: Session, packet: Record<string, unknown>) {
   const error = (text: string) => send(session, { type: 'error', text });
-  const hero: Hero = packet.hero === 'rift' ? 'rift' : 'volt';
+  const hero = isHero(packet.hero) ? packet.hero : 'volt';
   const weapon = packet.weapon === 'sniper' ? 'sniper' : 'carbine';
   if (packet.type === 'create' || packet.type === 'join') {
     const name = (typeof packet.name === 'string' ? packet.name : '').trim().replace(/\s+/g, ' ').slice(0, 18) || 'Guest';

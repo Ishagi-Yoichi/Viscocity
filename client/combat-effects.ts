@@ -12,7 +12,7 @@ const violet = new T.Color('#c783ff');
 const ash = new T.Color('#ffc697');
 const gold = new T.Color('#fff0ad');
 const impactColors = { concrete: ash, floor: ash, metal: gold, walk: gold, cargo: gold, crate: ash, rail: gold, energy: cyan, fighter: ice,
-  earth: ash, rock: new T.Color('#c5c9b1'), wood: ash, timber: ash };
+  earth: ash, rock: new T.Color('#c5c9b1'), wood: ash, timber: ash, hardlight: new T.Color('#ff9d6e') };
 const globe = new T.SphereGeometry(.133, 14, 12);
 const phaseShape = new T.RingGeometry(.8, 1, 40);
 const haloMap = shadowTexture((x, y) => Math.max(0, 1 - Math.hypot(x, y)) ** 2, 255);
