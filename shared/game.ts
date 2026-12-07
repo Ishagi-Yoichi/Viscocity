@@ -69,7 +69,7 @@ export const heroes = {
   rift: { name: 'Rift', role: 'Spatial disruptor', color: '#b9a0ff', shift: 'Phase Step', ability: 'Gravity Well', shiftTicks: 540, abilityTicks: 780 },
 } as const;
 export type Hero = keyof typeof heroes;
-export type Mode = 'practice' | 'ffa' | 'teams';
+export type Mode = 'practice' | 'ffa' | 'teams' | 'duel';
 export type Phase = 'lobby' | 'countdown' | 'live' | 'results';
 export type Input = GroundPoint & {
   seq: number; aim: number; pitch: number; jump: boolean; sprint: boolean;

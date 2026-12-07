@@ -15,7 +15,7 @@ Open **http://localhost:5173** in a desktop browser with WebGL 2. Pick **Volt** 
 
 Choose the **VX-18 Carbine** or **SR-90 Sniper Rifle** in the lobby. Hold right mouse to aim down sights. The SR-90 uses a five-round magazine and deals 90 body damage or a lethal headshot.
 
-For multiplayer, select **Create Room** and share the invite link or six-character code. **Start FFA** plays to 15 eliminations. For teams, join **Team Alpha** or **Team Bravo** and select **Start 4v4 Match** as host. Leave **Fill empty slots with AI** enabled to play with as few as one human. Teams play to 25 eliminations, with a three-minute time limit and friendly fire disabled. Hold **Tab** for the scoreboard. Each guest selects **Deploy** to capture the mouse. For LAN play, open the game on the host computer’s LAN address before copying an invite.
+For multiplayer, select **Create Room** and share the invite link or six-character code. New rooms default to **1v1 Duel**. Invite one opponent, then select **Start 1v1 Match** to play to 15 eliminations with two humans and no bots. The host can use **Match mode** to switch to **Free-for-All** or **4v4 Team Battleground**. For teams, join **Team Alpha** or **Team Bravo** and select **Start 4v4 Match**. Leave **Fill empty slots with AI** enabled to play with as few as one human. Teams play to 25 eliminations, with a three-minute time limit and friendly fire disabled. Hold **Tab** for the scoreboard. Each guest selects **Deploy** to capture the mouse. For LAN play, open the game on the host computer’s LAN address before copying an invite.
 
 ### Explore Switchyard
 

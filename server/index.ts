@@ -85,7 +85,7 @@ function message(session: Session, packet: Record<string, unknown>) {
       const existing = rooms.get(code);
       if (!existing) return error('Room code expired or incorrect.');
       if (existing === session.room) return;
-      if (existing.humans.length >= ROOM_CAP) return error('That room is full.');
+      if (existing.humans.length >= (existing.mode === 'duel' ? 2 : ROOM_CAP)) return error('That room is full.');
       if (existing.mode === 'practice' && (existing.phase === 'live' || existing.phase === 'countdown')) {
         return error('Your friend is in a solo drill. Ask them to return to the room.');
       }
@@ -97,6 +97,7 @@ function message(session: Session, packet: Record<string, unknown>) {
     leave(session);
     session.room = room;
     room.add(session.id, name, hero, weapon);
+    if (packet.type === 'create' && packet.mode === 'duel') room.selectMode('duel');
     send(session, { type: 'joined', state: room.state() });
     return;
   }
@@ -126,9 +127,14 @@ function message(session: Session, packet: Record<string, unknown>) {
     return;
   }
   if (room.host !== session.id) return;
+  if (packet.type === 'mode' && (packet.mode === 'duel' || packet.mode === 'ffa' || packet.mode === 'teams')) {
+    if (!room.selectMode(packet.mode)) error('1v1 requires a room with at most two players.');
+    return;
+  }
   if (packet.type === 'map' && room.phase === 'lobby' && isMapId(packet.map)) room.map = packet.map;
   if (packet.type === 'start' && (room.phase === 'lobby' || room.phase === 'results')) {
-    const mode = packet.mode === 'teams' || packet.mode === 'ffa' || packet.mode === 'practice' ? packet.mode : undefined;
+    const mode = packet.mode === 'teams' || packet.mode === 'ffa' || packet.mode === 'practice' || packet.mode === 'duel' ? packet.mode : undefined;
+    if ((mode ?? room.mode) === 'duel' && room.humans.length !== 2) return error('Invite one opponent to start 1v1.');
     if (mode === 'practice' && room.humans.length > 1) return error('Solo Hunt requires one player.');
     if (mode === 'teams' && packet.fill === false && new Set(room.humans.map(player => player.team)).size < 2) {
       return error('Put a player on each team or enable AI fill.');

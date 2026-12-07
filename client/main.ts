@@ -185,9 +185,9 @@ function refreshView() {
   const menu = !live && !results;
   show('menu', menu); show('shade', menu); show('header', menu || (live && !locked()));
   show('hud', live); show('pause-panel', live && !locked()); show('results', results);
-  show('entry', !state); show('room', !!state); show('practice', !state); show('start', !!state);
+  show('entry', !state); show('room', !!state); show('practice', !state); show('start', Boolean(state && state.mode !== 'teams'));
   show('room-size', !!state);
-  show('team-deploy', menu && Boolean(state?.host === clientId));
+  show('team-deploy', menu && state?.mode === 'teams' && Boolean(state?.host === clientId));
   paintMap();
   node('interface').classList.toggle('paused', live && !locked());
   if (live && !locked()) {
@@ -203,40 +203,65 @@ function refreshView() {
   }
   if (menu) {
     const roster = state.players.filter(player => !player.dummy);
-    const key = JSON.stringify([state.code, state.host, roster.map(player => [player.id, player.hero, player.name, player.team, player.weapon])]);
+    const key = JSON.stringify([state.code, state.host, state.mode, roster.map(player => [player.id, player.hero, player.name, player.team, player.weapon])]);
     if (key !== lobbyKey) {
       lobbyKey = key;
       text(node('code'), state.code);
-      text(node('room-size'), `${roster.length} / ${ROOM_CAP}`);
-      text(node('deploy-mode'), state.mode === 'teams' ? 'Private 4v4' : roster.length > 1 ? 'Private Free-for-All' : 'Roam & Hunt');
-      text(node('deploy-copy'), state.mode === 'teams' ? `First team to ${TEAM_GOAL} eliminations.`
+      const duel = state.mode === 'duel';
+      const teams = state.mode === 'teams';
+      const modeChoice = node<HTMLSelectElement>('room-mode');
+      modeChoice.value = duel ? 'duel' : teams ? 'teams' : 'ffa';
+      modeChoice.disabled = state.host !== clientId;
+      text(node('room-size'), `${roster.length} / ${duel ? 2 : ROOM_CAP}`);
+      text(node('deploy-mode'), duel ? '1v1 Duel' : teams ? 'Private 4v4' : roster.length > 1 ? 'Private Free-for-All' : 'Roam & Hunt');
+      text(node('deploy-copy'), duel ? roster.length < 2 ? 'Invite one opponent to start 1v1.' : `First to ${KILL_GOAL} eliminations wins.`
+        : state.mode === 'teams' ? `First team to ${TEAM_GOAL} eliminations.`
         : roster.length > 1 ? `First to ${KILL_GOAL} eliminations wins.` : 'Solo hunt with three sentinels.');
-      node('roster').replaceChildren(...(['blue', 'red'] as const).map(team => {
-        const squad = document.createElement('section');
-        const members = roster.filter(player => player.team === team);
-        const title = document.createElement('strong');
-        title.textContent = team === 'blue' ? 'Team Alpha' : 'Team Bravo';
-        squad.dataset.team = team;
-        const list = document.createElement('ul');
-        for (let slot = 0; slot < ROOM_CAP / 2; slot++) {
+      if (!teams) {
+        node('roster').classList.remove('team-rosters');
+        const list = document.createElement('ol');
+        list.className = 'roster';
+        list.setAttribute('aria-label', duel ? '1v1 players' : 'Room players');
+        for (const player of roster) {
           const row = document.createElement('li');
-          const member = members[slot];
-          row.textContent = member ? member.name + (member.id === clientId ? ' (you)' : '') : 'Open slot';
-          if (member) row.title = heroes[member.hero].name + ' / ' + weapons[member.weapon].name;
+          const name = document.createElement('span');
+          const loadout = document.createElement('small');
+          name.textContent = player.name + (player.id === clientId ? ' (you)' : '');
+          loadout.textContent = heroes[player.hero].name + ' / ' + weapons[player.weapon].name;
+          row.append(name, loadout);
           list.append(row);
         }
-        const switchButton = document.createElement('button');
-        switchButton.className = 'secondary';
-        switchButton.textContent = roster.find(player => player.id === clientId)?.team === team ? 'Your team' : 'Join team';
-        switchButton.disabled = switchButton.textContent === 'Your team' || members.length >= ROOM_CAP / 2;
-        switchButton.addEventListener('click', () => send({ type: 'team', team }));
-        squad.append(title, list, switchButton);
-        return squad;
-      }));
+        node('roster').replaceChildren(list);
+      } else {
+        node('roster').classList.add('team-rosters');
+        node('roster').replaceChildren(...(['blue', 'red'] as const).map(team => {
+          const squad = document.createElement('section');
+          const members = roster.filter(player => player.team === team);
+          const title = document.createElement('strong');
+          title.textContent = team === 'blue' ? 'Team Alpha' : 'Team Bravo';
+          squad.dataset.team = team;
+          const list = document.createElement('ul');
+          for (let slot = 0; slot < ROOM_CAP / 2; slot++) {
+            const row = document.createElement('li');
+            const member = members[slot];
+            row.textContent = member ? member.name + (member.id === clientId ? ' (you)' : '') : 'Open slot';
+            if (member) row.title = heroes[member.hero].name + ' / ' + weapons[member.weapon].name;
+            list.append(row);
+          }
+          const switchButton = document.createElement('button');
+          switchButton.className = 'secondary';
+          switchButton.textContent = roster.find(player => player.id === clientId)?.team === team ? 'Your team' : 'Join team';
+          switchButton.disabled = switchButton.textContent === 'Your team' || members.length >= ROOM_CAP / 2;
+          switchButton.addEventListener('click', () => send({ type: 'team', team }));
+          squad.append(title, list, switchButton);
+          return squad;
+        }));
+      }
       node<HTMLButtonElement>('start-teams').disabled = state.host !== clientId || !renderer;
       const start = node<HTMLButtonElement>('start');
-      start.disabled = state.host !== clientId || !renderer;
-      text(start, state.host !== clientId ? 'Waiting for host' : roster.length > 1 ? 'Start FFA ↗' : 'Start Hunt ↗');
+      show('start', !teams);
+      start.disabled = state.host !== clientId || !renderer || (duel && roster.length !== 2);
+      text(start, state.host !== clientId ? 'Waiting for host' : duel ? 'Start 1v1 Match' : roster.length > 1 ? 'Start FFA ↗' : 'Start Hunt ↗');
     }
   }
   if (results) {
@@ -325,7 +350,7 @@ function create(solo: boolean) {
   remember('crossline-name', nickname.value.trim());
   inform('');
   soloRequested = solo;
-  if (send({ type: 'create', name: nickname.value, hero: selected, weapon, map: selectedMap }) && solo) capture();
+  if (send({ type: 'create', name: nickname.value, hero: selected, weapon, map: selectedMap, mode: solo ? 'practice' : 'duel' }) && solo) capture();
 }
 node('practice').addEventListener('click', () => create(true));
 node('create').addEventListener('click', () => create(false));
@@ -348,7 +373,13 @@ function start(mode?: Mode) {
   const fill = mode === 'teams' ? node<HTMLInputElement>('fill-bots').checked : undefined;
   if (send({ type: 'start', mode, fill })) capture();
 }
-node('start').addEventListener('click', () => start(state && state.players.filter(p => !p.dummy).length > 1 ? 'ffa' : 'practice'));
+node('room-mode').addEventListener('change', () => {
+  if (state?.host !== clientId) return;
+  send({ type: 'mode', mode: node<HTMLSelectElement>('room-mode').value });
+  lobbyKey = '';
+  refreshView();
+});
+node('start').addEventListener('click', () => start(state?.mode === 'duel' ? 'duel' : state && state.players.filter(p => !p.dummy).length > 1 ? 'ffa' : 'practice'));
 node('start-teams').addEventListener('click', () => start('teams'));
 node('rematch').addEventListener('click', () => start());
 node('resume').addEventListener('click', capture);
@@ -704,7 +735,7 @@ function updateHud(room: RoomState, player: Fighter, tick: number, now: number) 
   text(node('ammo'), String(player.ammo).padStart(2, '0'));
   node('health-bar').style.width = `${player.hp / HP * 100}%`;
   node('mag-bar').style.width = `${player.ammo / rifle.mag * 100}%`;
-  text(node('mode'), practice ? 'SOLO HUNT' : team ? `4V4 / ${team.toUpperCase()}` : 'FREE-FOR-ALL');
+  text(node('mode'), practice ? 'SOLO HUNT' : team ? `4V4 / ${team.toUpperCase()}` : room.mode === 'duel' ? '1V1 DUEL' : 'FREE-FOR-ALL');
   text(node('score'), practice ? `${player.kills} ELIMS` : team ? `${room.scores.blue} – ${room.scores.red}` : `${player.kills} / ${KILL_GOAL}`);
   text(node('clock'), practice ? `${room.players.filter(item => item.dummy && item.hp > 0).length} SENTINELS ACTIVE` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`);
   text(node('objective'), practice ? 'Track the sentinels' : team ? 'Alpha / Bravo · First to 25' : 'First to 15 eliminations');

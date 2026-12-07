@@ -32,6 +32,7 @@ export class Room {
   winners: string[] = [];
   scores = { blue: 0, red: 0 };
   private fillBots = true;
+  private selectedMode?: Mode;
   private orbs: GravityOrb[] = [];
   private fields: GravityField[] = [];
   private beams: Telegraph[] = [];
@@ -41,7 +42,13 @@ export class Room {
   get humans() { return [...this.players.values()].filter(player => !player.dummy); }
 
   private lobbyMode(): Mode {
-    return this.humans.length === ROOM_CAP ? 'teams' : this.humans.length > 1 ? 'ffa' : 'practice';
+    return this.selectedMode ?? (this.humans.length === ROOM_CAP ? 'teams' : this.humans.length > 1 ? 'ffa' : 'practice');
+  }
+
+  selectMode(mode: Mode) {
+    if (this.phase !== 'lobby' || (mode === 'duel' && this.humans.length > 2)) return false;
+    this.selectedMode = this.mode = mode;
+    return true;
   }
 
   private assignTeam() {
@@ -78,7 +85,7 @@ export class Room {
     if (this.host === id) this.host = this.humans[0]?.id ?? '';
     if (this.phase === 'lobby') this.mode = this.lobbyMode();
     if (this.phase === 'live' || this.phase === 'countdown') {
-      if (this.mode === 'ffa' && this.humans.length === 1) this.finish();
+      if ((this.mode === 'ffa' || this.mode === 'duel') && this.humans.length === 1) this.finish();
       if (this.mode === 'teams' && !this.fillBots) {
         const remaining = this.humans[0]?.team;
         if (remaining && this.humans.every(player => player.team === remaining)) this.finish(remaining);
@@ -104,6 +111,7 @@ export class Room {
 
   start(mode: Mode = this.phase === 'results' ? this.mode : this.lobbyMode(), fill = this.fillBots) {
     if (this.phase !== 'lobby' && this.phase !== 'results') return;
+    if (mode === 'duel' && this.humans.length !== 2) return;
     if (mode === 'teams' && !fill && teams.some(team => !this.humans.some(player => player.team === team))) return;
     this.clearMatch();
     this.mode = mode;
@@ -136,7 +144,7 @@ export class Room {
 
   finish(forfeitWinner?: Team) {
     const best = Math.max(0, ...this.humans.map(player => player.kills));
-    this.winners = this.mode === 'ffa' ? this.humans.filter(player => player.kills === best).map(player => player.name) : [];
+    this.winners = (this.mode === 'ffa' || this.mode === 'duel') ? this.humans.filter(player => player.kills === best).map(player => player.name) : [];
     if (this.mode === 'teams') {
       const high = Math.max(this.scores.blue, this.scores.red);
       this.winners = (forfeitWinner ? [forfeitWinner] : teams.filter(team => this.scores[team] === high)).map(team => teamName[team]);

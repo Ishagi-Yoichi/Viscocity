@@ -12,6 +12,34 @@ const east = heading(0);
 const advance = (room, count) => { for (let i = 0; i < count; i++) room.step(); };
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < .015, `Expected ${expected}, got ${actual}`);
 
+test('A selected 1v1 mode survives joining and rematches and starts with exactly two humans', () => {
+  const room = new Room('DUEL12', 'host', 'greenreach');
+  room.add('host', 'Host', 'volt');
+  assert.equal(room.selectMode('duel'), true);
+  room.start();
+  assert.equal(room.phase, 'lobby');
+  room.add('guest', 'Guest', 'rift');
+  assert.equal(room.mode, 'duel');
+  room.start();
+  assert.equal(room.phase, 'countdown');
+  assert.equal(room.state().players.length, 2);
+  assert.equal(room.state().players.some(player => player.dummy), false);
+  assert.equal(room.state().map, 'greenreach');
+  advance(room, 230);
+  room.humans[0].kills = 15;
+  room.step();
+  assert.equal(room.phase, 'results');
+  assert.deepEqual(room.winners, ['Host']);
+  room.start();
+  assert.equal(room.mode, 'duel');
+  assert.equal(room.state().players.length, 2);
+  room.lobby();
+  assert.equal(room.mode, 'duel');
+  assert.equal(room.selectMode('teams'), true);
+  room.start('teams', true);
+  assert.equal(room.state().players.length, 8);
+});
+
 test('Shots respect the height of a cargo container, player and floor', () => {
   near(rayLimit({ x: 23, y: 21, h: 1.59 }, east, 7), 1);
   near(rayLimit({ x: 23, y: 21, h: 3 }, east, 7), 7);
