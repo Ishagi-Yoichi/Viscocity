@@ -53,23 +53,37 @@
           <p id="notice" class="notice" role="status"></p>
         </section>
         <section class="panel hero-select" aria-labelledby="operators-heading">
-          <div class="panel-heading"><h2 id="operators-heading">Operator Selection</h2></div>
-          <div id="heroes" class="heroes"></div>
+          <div class="panel-heading"><h2 id="operators-heading">Operator Selection</h2>
+            <div class="carousel-arrows" role="group" aria-label="Browse operators">
+              <button type="button" id="previous-hero" aria-label="Previous operator" aria-controls="heroes"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 3-5 5 5 5"/></svg></button>
+              <button type="button" id="next-hero" aria-label="Next operator" aria-controls="heroes"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
+            </div>
+          </div>
+          <div id="heroes" class="heroes carousel-strip"></div>
           <label class="loadout">Weapon <select id="weapon-choice" aria-label="Weapon loadout"><option value="carbine">VX-18 Carbine</option><option value="sniper">SR-90 Sniper Rifle</option></select></label>
         </section>
-        <section class="panel deployment" aria-labelledby="deploy-heading">
-          <div class="panel-heading"><h2 id="deploy-heading">Deployment</h2></div>
-          <div class="map-select" role="group" aria-labelledby="map-heading">
-            <h3 class="label" id="map-heading">Select map</h3>
-            <div id="map-options" class="map-options"></div>
+        <section class="panel deployment" aria-labelledby="map-heading">
+          <div class="map-select">
+            <div class="panel-heading map-heading">
+              <h2 id="map-heading">Select map</h2>
+              <div class="carousel-arrows" role="group" aria-label="Browse maps">
+                <button type="button" id="previous-map" aria-label="Previous map" aria-controls="map-options"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 3-5 5 5 5"/></svg></button>
+                <button type="button" id="next-map" aria-label="Next map" aria-controls="map-options"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
+              </div>
+            </div>
+            <div id="map-options" class="map-options carousel-strip"></div>
           </div>
-          <strong id="deploy-mode">Roam &amp; Hunt</strong>
-          <p id="deploy-copy">Solo hunt with three sentinels.</p>
-          <button class="primary" id="practice">Quick Deploy <span aria-hidden="true">↗</span></button>
-          <button class="primary" id="start" hidden>Start Hunt</button>
-          <div id="team-deploy" class="team-deploy" hidden>
-            <label><input id="fill-bots" type="checkbox" checked> Fill empty slots with AI</label>
-            <button class="secondary" id="start-teams">Start 4v4 Match</button>
+          <div class="deployment-action">
+            <div>
+              <strong id="deploy-mode">Roam &amp; Hunt</strong>
+              <p id="deploy-copy">Solo hunt with three sentinels.</p>
+            </div>
+            <button class="primary" id="practice">Quick Deploy <span aria-hidden="true">↗</span></button>
+            <button class="primary" id="start" hidden>Start Hunt</button>
+            <div id="team-deploy" class="team-deploy" hidden>
+              <label><input id="fill-bots" type="checkbox" checked> Fill empty slots with AI</label>
+              <button class="secondary" id="start-teams">Start 4v4 Match</button>
+            </div>
           </div>
         </section>
       </div>
@@ -91,6 +105,7 @@
       <div class="damage" id="damage" aria-hidden="true"></div>
       <div class="ability-fx" id="ability-fx" aria-hidden="true"></div>
       <div class="announcement" id="announcement" hidden></div>
+      <div class="vault-tip" id="vault-tip" hidden><kbd>W</kbd> + <kbd>SPACE</kbd> Vault</div>
       <div class="feed" id="feed"></div>
       <div class="kit">
         <div class="vitals">

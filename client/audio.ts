@@ -158,6 +158,20 @@ export class AudioRack {
         this.play(112, 34, .61, .32 * volume, 'triangle');
         this.play(420, 133, .39, .20 * volume, 'noise');
         break;
+      case 'slip':
+        this.play(570, 195, .22, .11 * volume, 'noise');
+        break;
+      case 'brace':
+        this.play(180, 72, .19, .23 * volume, 'triangle');
+        this.play(1840, 680, .08, .11 * volume, 'snap');
+        break;
+      case 'decoy':
+        this.play(950, 2140, .12, .12 * volume, 'sine');
+        break;
+      case 'hardlight':
+        this.play(290, 1060, .28, .22 * volume, 'triangle');
+        this.play(1820, 1140, .15, .13 * volume, 'snap');
+        break;
       case 'hit':
         if (local) this.play(1190, 690, .055, .21, 'triangle');
         break;
@@ -176,7 +190,7 @@ export class AudioRack {
   }
 
   impact(surface: Impact['material']) {
-    if (surface === 'metal' || surface === 'cargo' || surface === 'energy') this.play(2050, 1020, .095, .095, 'sine');
+    if (surface === 'metal' || surface === 'cargo' || surface === 'energy' || surface === 'hardlight') this.play(2050, 1020, .095, .095, 'sine');
     else if (surface !== 'fighter') this.play(1250, 370, .046, .085, 'snap');
   }
 
@@ -192,11 +206,11 @@ export class AudioRack {
     if (stage >= 3) this.play(stage === 3 ? 258 : 990, 130, .052, .18, 'triangle', .017);
   }
 
-  footstep(surface: Impact['material'] | undefined, surge: boolean, landing: boolean) {
-    const metal = surface === 'cargo' || surface === 'metal' || surface === 'walk' || surface === 'rail';
-    this.play(metal ? 1220 : 725, metal ? 480 : 168, landing ? .105 : .06, landing ? .29 : .17, 'noise');
-    this.play(landing ? 110 : 88, 53, landing ? .1 : .052, .105, 'sine');
-    if (metal) this.play(1260, 740, .05, .065, 'triangle');
-    if (surge) this.play(2900, 630, .105, .22, 'snap');
+  footstep(surface: Impact['material'] | undefined, surge: boolean, landing: boolean, volume = 1) {
+    const metal = surface === 'cargo' || surface === 'metal' || surface === 'walk' || surface === 'rail' || surface === 'hardlight';
+    this.play(metal ? 1220 : 725, metal ? 480 : 168, landing ? .105 : .06, (landing ? .29 : .17) * volume, 'noise');
+    this.play(landing ? 110 : 88, 53, landing ? .1 : .052, .105 * volume, 'sine');
+    if (metal) this.play(1260, 740, .05, .065 * volume, 'triangle');
+    if (surge) this.play(2900, 630, .105, .22 * volume, 'snap');
   }
 }

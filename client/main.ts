@@ -1,6 +1,6 @@
 import './style.css';
-import { BEAM_RANGE, BEAM_TICKS, HP, KILL_GOAL, TEAM_GOAL, MAG, RELOAD_STAGES, SPEED, STEP, SURGE_TICKS,
-  advanceOrb, clamp, combatRay, distance, fighterEyes, gravityPull, heading, heroes, neutralInput, raySurface, reloadProgress, stepControls, phaseTarget, previewOrb, shotDirection, weapons,
+import { BEAM_RANGE, BEAM_TICKS, WALL_TICKS, SLIDE_TICKS, HP, KILL_GOAL, TEAM_GOAL, MAG, RELOAD_STAGES, SPEED, STEP, SURGE_TICKS,
+  advanceOrb, canVaultWall, clamp, combatRay, distance, fighterEyes, gravityPull, heading, heroIds, heroes, isHero, neutralInput, raySurface, reloadProgress, stepControls, phaseTarget, previewOrb, shotDirection, weapons,
   type Effect, type Fighter, type GravityOrb, type Hero, type Input, type RoomState, type Telegraph, type Weapon, type Mode } from '../shared/game.js';
 import { AudioRack } from './audio.js';
 import { abilityIcon, portrait, speaker } from './icons.js';
@@ -94,7 +94,8 @@ nickname.value = stored('crossline-name') ?? '';
 codeInput.value = new URL(location.href).searchParams.get('room')?.toUpperCase().slice(0, 6) ?? '';
 const savedQuality = stored('crossline-quality');
 quality.value = savedQuality && ['0', '1', '2'].includes(savedQuality) ? savedQuality : '1';
-selected = stored('crossline-hero') === 'rift' ? 'rift' : 'volt';
+const savedHero = stored('crossline-hero');
+selected = isHero(savedHero) ? savedHero : 'volt';
 audio.muted = stored('crossline-mute') === 'true';
 try {
   renderer = new Renderer(canvas);
@@ -133,6 +134,59 @@ function release() {
 }
 
 const mapOptions = node('map-options');
+const previousMap = node<HTMLButtonElement>('previous-map');
+const nextMap = node<HTMLButtonElement>('next-map');
+let pendingRoomMap: MapId | undefined;
+let scrolledMap: MapId | undefined;
+const currentMap = () => state?.phase === 'lobby' && state.host === clientId && pendingRoomMap
+  ? pendingRoomMap : state?.map ?? selectedMap;
+
+function selectMap(map: MapId) {
+  if (currentMap() === map) return;
+  if (state) {
+    if (state.phase !== 'lobby' || state.host !== clientId || !send({ type: 'map', map })) return;
+    pendingRoomMap = map;
+  }
+  selectedMap = map;
+  remember('crossline-map', map);
+  paintMap();
+}
+
+function stepMap(direction: number) {
+  const map = mapIds[mapIds.indexOf(currentMap()) + direction];
+  if (map) selectMap(map);
+}
+
+previousMap.addEventListener('click', () => stepMap(-1));
+nextMap.addEventListener('click', () => stepMap(1));
+
+function bindCarousel(strip: HTMLElement) {
+  strip.addEventListener('wheel', event => {
+    if (Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? strip.clientWidth : 1;
+    const limit = strip.scrollWidth - strip.clientWidth;
+    const delta = event.deltaY * unit;
+    if (limit <= 0 || (delta < 0 ? strip.scrollLeft <= 0 : strip.scrollLeft >= limit - 1)) return;
+    event.preventDefault();
+    strip.scrollLeft += delta;
+  }, { passive: false });
+  new ResizeObserver(() => {
+    if (strip.clientWidth) revealCard(strip, false);
+  }).observe(strip);
+}
+
+function revealCard(strip: HTMLElement, animate: boolean) {
+  const card = strip.querySelector('[aria-pressed="true"]');
+  if (!card) return;
+  const viewport = strip.getBoundingClientRect();
+  const tile = card.getBoundingClientRect();
+  const offset = tile.left < viewport.left ? tile.left - viewport.left : Math.max(0, tile.right - viewport.right);
+  if (offset) strip.scrollTo({ left: strip.scrollLeft + offset,
+    behavior: animate && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant' });
+}
+
+bindCarousel(mapOptions);
+
 for (const map of mapIds) {
   const button = document.createElement('button');
   button.type = 'button';
@@ -146,24 +200,26 @@ for (const map of mapIds) {
   const label = document.createElement('span');
   label.textContent = maps[map].name;
   button.append(thumbnail, label);
-  button.addEventListener('click', () => {
-    if (state && (state.phase !== 'lobby' || state.host !== clientId || !send({ type: 'map', map }))) return;
-    selectedMap = map;
-    remember('crossline-map', map);
-    if (!state) refreshView();
-  });
+  button.addEventListener('click', () => selectMap(map));
   mapOptions.append(button);
 }
 
 function paintMap() {
-  const map = state?.map ?? selectedMap;
+  const map = currentMap();
   const info = maps[map];
-  const canSelect = !state || state.host === clientId;
+  const canSelect = !state || (state.phase === 'lobby' && state.host === clientId);
   text(node('map-heading'), canSelect ? 'Select map' : 'Host selects map');
+  const index = mapIds.indexOf(map);
+  previousMap.disabled = !canSelect || index === 0;
+  nextMap.disabled = !canSelect || index === mapIds.length - 1;
   for (const button of mapOptions.querySelectorAll('button')) {
     const pressed = String(button.dataset.map === map);
     if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
     button.disabled = !canSelect;
+  }
+  if (map !== scrolledMap && mapOptions.clientWidth) {
+    revealCard(mapOptions, Boolean(scrolledMap));
+    scrolledMap = map;
   }
   text(node('map-location'), info.location);
   text(node('map-title-first'), info.title[0].toUpperCase());
@@ -302,6 +358,10 @@ function leaveRoom() {
   refreshView();
 }
 
+const heroOptions = node('heroes');
+const previousHero = node<HTMLButtonElement>('previous-hero');
+const nextHero = node<HTMLButtonElement>('next-hero');
+bindCarousel(heroOptions);
 function setHero(next: Hero, submit: boolean) {
   const info = heroes[next];
   selected = next;
@@ -310,19 +370,31 @@ function setHero(next: Hero, submit: boolean) {
   text(node('preview-name'), info.name);
   text(node('preview-role'), info.role);
   node('preview-name').style.setProperty('--hero', info.color);
-  for (const button of node('heroes').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.hero === next));
+  for (const button of heroOptions.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.hero === next));
+  previousHero.disabled = next === heroIds[0];
+  nextHero.disabled = next === heroIds.at(-1);
+  revealCard(heroOptions, submit);
   if (state && submit) send({ type: 'hero', hero: selected, weapon });
 }
 
-for (const hero of ['volt', 'rift'] as const) {
+function stepHero(direction: number) {
+  const hero = heroIds[heroIds.indexOf(selected) + direction];
+  if (hero) setHero(hero, true);
+}
+previousHero.addEventListener('click', () => stepHero(-1));
+nextHero.addEventListener('click', () => stepHero(1));
+for (const hero of heroIds) {
   const info = heroes[hero];
   const button = document.createElement('button');
+  button.type = 'button';
   button.className = 'hero';
   button.style.setProperty('--hero', info.color);
   button.dataset.hero = hero;
+  button.title = `Shift — ${info.shift} · E — ${info.ability}`;
+  button.setAttribute('aria-description', button.title);
   button.innerHTML = `<span class="hero-portrait">${portrait(hero)}</span><span class="hero-copy"><strong>${info.name}</strong><small>${info.role}</small></span>`;
   button.addEventListener('click', () => setHero(hero, true));
-  node('heroes').append(button);
+  heroOptions.append(button);
 }
 setHero(selected, false);
 text(node('mag-capacity'), ` / ${MAG}`);
@@ -419,6 +491,13 @@ const bearingFrom = (source: { x: number; y: number }, target: { x: number; y: n
 };
 
 function matchEffect(effect: Effect, players: Fighter[], player: Fighter | undefined, now: number) {
+  if (effect.kind === 'footstep') {
+    if (player && effect.owner !== clientId) {
+      const volume = (effect.muffled ? .13 : .53) * (1 - distance(player, effect) / 20);
+      if (volume > 0) audio.footstep(effect.impact?.material, false, false, volume);
+    }
+    return;
+  }
   const predicted = effect.kind === 'shot' && effect.owner === clientId && predictedShots.delete(effect.input ?? -1);
   renderer?.accept(effect, players, clientId, now, predicted);
   const local = effect.owner === clientId || effect.target === clientId;
@@ -463,11 +542,14 @@ function snapshot(room: RoomState) {
     inform('The room server needs an update to support map selection. Please try again after the deployment finishes.');
     return false;
   }
+  room.walls ??= [];
+  room.decoys ??= [];
   const now = performance.now();
   const previous = state;
   const player = self(room);
   const old = self(previous);
   const changingRoom = previous?.code !== room.code;
+  if (changingRoom || room.phase !== 'lobby' || room.host !== clientId || room.map === pendingRoomMap) pendingRoomMap = undefined;
   const newRound = room.phase === 'countdown' && previous?.phase !== 'countdown';
   if (newRound || changingRoom) {
     frames.length = 0; pending = []; feed.length = 0;
@@ -493,7 +575,8 @@ function snapshot(room: RoomState) {
   if (player) {
     pending = room.phase === 'live' && player.hp ? pending.filter(input => input.seq > player.ack) : [];
     for (const input of pending) {
-      const next = stepControls(prediction!, input, ++predictionTick, room.fields, room.map);
+      const tick = ++predictionTick;
+      const next = stepControls(prediction!, input, tick, room.fields, room.map, room.walls.filter(wall => wall.until > tick), room.players);
       prediction = next.player;
       if (next.orb) predictedOrb = next.orb;
     }
@@ -636,14 +719,15 @@ function inputTick(now: number) {
   socket.send(JSON.stringify({ type: 'input', ...input }));
   pending.push(input);
   const tick = ++predictionTick;
-  const next = stepControls(player, input, tick, state.fields, state.map);
+  const walls = state.walls.filter(wall => wall.until > tick);
+  const next = stepControls(player, input, tick, state.fields, state.map, walls, state.players);
   prediction = next.player;
   if (next.orb) predictedOrb = next.orb;
   if (next.fired) {
     predictedShots.add(input.seq);
     localShot(now, player.weapon);
     const origin = fighterEyes(next.player);
-    const hit = combatRay(origin, shotDirection(next.player, input.seq), weapons[player.weapon].range, clientId, state.players, false, player.team, state.map);
+    const hit = combatRay(origin, shotDirection(next.player, input.seq), weapons[player.weapon].range, clientId, state.players, false, player.team, state.map, walls);
     renderer?.previewShot(origin, hit.end, input.seq, now);
   }
   if (next.empty) audio.empty();
@@ -651,8 +735,8 @@ function inputTick(now: number) {
     const surge = next.player.boost > tick;
     if ((Math.floor(next.player.stride) > Math.floor(player.stride) && now - lastFootstep > 100) || next.player.recovery === 8) {
       const ground = { x: next.player.x, y: next.player.y, h: next.player.h + .04 };
-      const surface = raySurface(ground, { x: 0, y: 0, h: -1 }, .18, 0, false, state.map).impact?.material;
-      audio.footstep(surface, surge, next.player.recovery === 8);
+      const surface = raySurface(ground, { x: 0, y: 0, h: -1 }, .18, 0, false, state.map, walls).impact?.material;
+      audio.footstep(surface, surge, next.player.recovery === 8, next.player.low ? .18 : 1);
       lastFootstep = now;
     }
   }
@@ -669,15 +753,24 @@ function reloadSound(progress: number, active: boolean) {
   while (reloadCue < RELOAD_STAGES.length && progress >= RELOAD_STAGES[reloadCue]) audio.reload(++reloadCue);
 }
 
-function visualAbilities(room: RoomState, player: Fighter, tick: number, opponents: Fighter[]) {
+function visualAbilities(room: RoomState, player: Fighter, tick: number, opponents: Fighter[], remoteTick: number) {
   const tells: Telegraph[] = room.tells.filter(tell => tell.owner !== player.id);
+  const walls = room.walls.filter(wall => wall.until > tick);
+  const before = frames.filter(sample => sample.tick <= remoteTick).at(-1) ?? room;
+  const after = frames.find(sample => sample.tick >= remoteTick) ?? room;
+  const blend = after.tick === before.tick ? 1 : clamp((remoteTick - before.tick) / (after.tick - before.tick), 0, 1);
+  const decoys = after.decoys.filter(decoy => decoy.until > tick).map(decoy => {
+    const start = before.decoys.find(item => item.owner === decoy.owner && item.at === decoy.at);
+    return start ? { ...decoy, x: start.x + (decoy.x - start.x) * blend, y: start.y + (decoy.y - start.y) * blend,
+      h: start.h + (decoy.h - start.h) * blend } : decoy;
+  });
   if (player.phaseCast) {
     const cast = player.phaseCast;
     tells.push({ ...cast.from, kind: 'phase', owner: player.id, at: cast.until - 14, until: cast.until, end: cast.end });
   }
   if (player.hp && player.arcUntil > tick) {
     const source = fighterEyes(player);
-    const hit = combatRay(source, heading(yaw, aimPitch()), BEAM_RANGE, player.id, opponents, false, player.team, room.map);
+    const hit = combatRay(source, heading(yaw, aimPitch()), BEAM_RANGE, player.id, opponents, false, player.team, room.map, walls);
     tells.push({ ...source, kind: 'arc', owner: player.id, at: player.arcUntil - BEAM_TICKS, until: player.arcUntil, end: hit.end, impact: hit.impact });
   }
   const orbs = [...room.orbs];
@@ -687,13 +780,13 @@ function visualAbilities(room: RoomState, player: Fighter, tick: number, opponen
   for (const launch of orbs) {
     let orb: GravityOrb | undefined = launch;
     for (let at = Math.max(room.tick, launch.at) + 1; orb && at <= Math.min(Math.floor(tick), room.tick + 9); at++) {
-      const result = advanceOrb(orb, at, room.map);
+      const result = advanceOrb(orb, at, room.map, walls);
       orb = result.orb;
       if (result.field) fields.push(result.field);
     }
     if (orb) flying.push(orb);
   }
-  return { tells, orbs: flying, fields };
+  return { tells, orbs: flying, fields, decoys, walls };
 }
 
 function remotePlayers(room: RoomState, tick: number) {
@@ -748,20 +841,25 @@ function updateHud(room: RoomState, player: Fighter, tick: number, now: number) 
   text(node('compass').children[2] as HTMLElement, directions[(index + 1) % 8]);
   for (const [index, slot] of (['shift', 'ability'] as const).entries()) {
     const card = node('abilities').children[index] as HTMLElement;
-    const active = slot === 'shift' ? player.boost - tick : player.arcUntil - tick;
-    const activeDuration = slot === 'shift' ? SURGE_TICKS : BEAM_TICKS;
+    const wall = slot === 'ability' && room.walls.find(wall => wall.owner === player.id && wall.until > tick);
+    const decoy = slot === 'ability' && room.decoys.find(decoy => decoy.owner === player.id && decoy.until > tick);
+    const braced = slot === 'shift' && player.bracing;
+    const active = slot === 'shift' ? (player.maneuver?.until ?? player.boost) - tick
+      : wall ? wall.until - tick : decoy ? decoy.until - tick : player.arcUntil - tick;
+    const activeDuration = slot === 'shift' ? player.maneuver ? SLIDE_TICKS : SURGE_TICKS
+      : wall ? WALL_TICKS : decoy ? decoy.until - decoy.at : BEAM_TICKS;
     const remaining = active > 0 ? active : Math.max(0, player[slot] - tick);
     const max = active > 0 ? activeDuration : slot === 'shift' ? heroes[player.hero].shiftTicks : heroes[player.hero].abilityTicks;
-    card.classList.toggle('active', active > 0);
-    card.classList.toggle('ready', remaining <= 0);
+    card.classList.toggle('active', Boolean(braced || active > 0));
+    card.classList.toggle('ready', !braced && remaining <= 0);
     card.querySelector('i')!.style.height = `${clamp(remaining / max, 0, 1) * 100}%`;
-    text(card.querySelector('small')!, remaining ? `${Math.ceil(remaining / 6) / 10}s` : 'Ready');
+    text(card.querySelector('small')!, braced ? 'Braced' : remaining ? `${Math.ceil(remaining / 6) / 10}s` : 'Ready');
   }
   const crosshair = node('crosshair');
   crosshair.classList.toggle('hit', now < hitAt);
   crosshair.classList.toggle('kill', hitKill && now < hitAt);
   const motion = Math.hypot(player.vx, player.vy) / SPEED;
-  crosshair.classList.toggle('lowered', player.reload > tick || player.arcUntil > tick || player.ads);
+  crosshair.classList.toggle('lowered', Boolean(player.reload > tick || player.arcUntil > tick || player.ads || player.bracing || player.maneuver));
   crosshair.classList.toggle('scoped', player.ads && player.weapon === 'sniper');
   show('scope', Boolean(player.ads && player.weapon === 'sniper' && player.hp && locked()));
   crosshair.style.setProperty('--gap', `${3.7 + motion * 2.9 + Number(!player.grounded) * 3.6 + Math.exp(-Math.max(0, now - shootAt) / 89) * 8}px`);
@@ -823,7 +921,7 @@ function frame(now: number) {
     const serverTick = room.tick + Math.min(4, (now - lastSnapshot) / (STEP * 1000));
     const tick = !locked() || room.phase !== 'live' ? serverTick : Math.max(serverTick, predictionTick + accumulator / STEP);
     const opponents = remotePlayers(room, serverTick - 3);
-    const abilities = visualAbilities(room, player, tick, opponents);
+    const abilities = visualAbilities(room, player, tick, opponents, serverTick - 3);
     const progress = reloadProgress(player, tick);
     const alive = player.hp > 0 && inMatch();
     const surge = alive && player.boost > tick;
@@ -837,21 +935,24 @@ function frame(now: number) {
     const pov = { ...player, aim: yaw, pitch: aimPitch() };
     let preview;
     if (alive && locked() && cast?.slot === 'shift') {
-      const target = phaseTarget(pov, pov.aim, pov.pitch, room.map);
+      const target = phaseTarget(pov, pov.aim, pov.pitch, room.map, abilities.walls);
       if (target) preview = { target, path: [], well: false };
     }
     if (alive && locked() && cast?.slot === 'ability') {
-      const { field, path } = previewOrb(pov, Math.floor(tick), room.map);
+      const { field, path } = previewOrb(pov, Math.floor(tick), room.map, abilities.walls);
       if (field) preview = { target: field, path, well: true };
     }
-    radar.draw(now, tick, pov, opponents, room.fields);
+    radar.draw(now, tick, pov, opponents, room.fields, abilities.decoys, abilities.walls);
+    show('vault-tip', Boolean(alive && locked() && player.grounded && !player.low && !heavy && canVaultWall(pov, heading(yaw), abilities.walls)));
     if (!node('scoreboard').hidden) updateScoreboard(room);
     renderer?.draw(now, opponents, clientId, abilities, pov, {
-      speed, side, tick, surge, arc, firing, reload: progress, visible: alive, ads: Boolean(alive && aiming && !arc && locked()), preview,
+      speed, side, tick, surge, arc, firing, reload: progress, visible: alive,
+      ads: Boolean(alive && aiming && !arc && !player.bracing && !player.maneuver && locked()), preview,
     });
     if (inMatch()) updateHud(room, player, tick, now);
     node('ability-fx').classList.toggle('overdrive', surge && locked());
     node('ability-fx').classList.toggle('gravity', heavy && locked());
+    node('ability-fx').classList.toggle('braced', Boolean(alive && player.bracing && locked()));
   } else {
     audio.ambience(0, false, false);
     reloadSound(0, false);

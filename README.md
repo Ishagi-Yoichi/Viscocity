@@ -35,6 +35,10 @@ Volt’s **Surge** gives 3.8 seconds of steerable Overdrive with faster firing a
 
 With Rift, hold **Shift** to aim Phase Step or hold **E** to preview the Gravity Orb’s trajectory. Release the key to cast, or use right mouse or **Escape** to cancel. Phase Step can target clear elevated surfaces and pass through one cyan energy panel. Gravity Well leaves a 4.5 m field for five seconds. The field pulls opponents inward, slows movement, and suppresses jumps. The speaker button toggles procedural audio.
 
+Select **Switchyard**, **Greenreach**, or **Neon Ward** before deploying; the room host controls the map for multiplayer. Neon Ward has a transit skywalk, night-market alleys, and cover shielding the opposing spawn pads.
+
+**Ghostwire** uses **Shift** to slide with a lower profile and **E** to send a running decoy that produces footsteps and a temporary enemy radar signal. **Bulwark** uses **Shift** to brace against frontal damage and **E** to deploy a temporary Hardlight Wall. Fire, aim, or reload to leave the brace. Hardlight blocks shots and can be vaulted. Walls cannot overlap a pending Phase Step destination; if new cover blocks the teleport path during its windup, Rift stays at the starting position.
+
 ## Graphics
 
 Choose a preset from **Graphics** in the lobby or pause menu. Render pixel ratio is also capped at the display’s device pixel ratio and by a viewport pixel budget.
@@ -44,6 +48,8 @@ Choose a preset from **Graphics** in the lobby or pause menu. Render pixel ratio
 | Low | 0.72× | 512² | Static shadows and reduced impact effects |
 | Medium | 1× | 1024² | Light shafts and muzzle lighting |
 | High | 1.5× | 2048² | Moving operator shadows, dust, and fuller combat effects |
+
+Neon Ward keeps its emissive signs and pavement glow on every preset. Low disables the district’s local point lights and animated sparks; Medium enables three local lights; High enables all seven local lights and the spark light.
 
 ## Test locally
 
