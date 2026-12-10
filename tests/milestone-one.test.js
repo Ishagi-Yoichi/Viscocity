@@ -3,9 +3,10 @@ import { test } from 'node:test';
 import {
   BEAM_INTERVAL, BEAM_TICKS, BOOST_SPEED, SPEED, SURGE_TICKS, WELL_RADIUS, WELL_TICKS, advanceOrb,
   combatRay, eyes, gravityPull, heading, heroes, landing, neutralInput, rayFighter, rayLimit, standing, stepControls, visible, walk,
-  phaseTarget, previewOrb, throwOrb, weapons, TEAM_GOAL,
+  phaseTarget, previewOrb, throwOrb, wallOverlapsPlayer, weapons, TEAM_GOAL,
 } from '../dist/shared/game.js';
 import { BALCONY, ROOM_CAP, sectorName, teamSpawns, TUNNEL_FLOOR } from '../dist/shared/switchyard.js';
+import { teamSpawns as neonSpawns } from '../dist/shared/neon-ward.js';
 import { Room } from '../dist/server/room.js';
 
 const east = heading(0);
@@ -498,6 +499,63 @@ test('Neon Ward connects both sides of the avenue over and under the skywalk', (
     crossed ||= sentinel.h > 2.9 && sentinel.y > 26;
   }
   assert.ok(crossed);
+});
+
+test('Neon Ward shields all opposing spawn pads and keeps the team rotation lane open', () => {
+  const map = 'neon-ward';
+  for (const blue of neonSpawns.blue) for (const red of neonSpawns.red) {
+    assert.equal(visible(eyes(blue), eyes(red), map), false, `Exposed spawns: ${JSON.stringify({ blue, red })}`);
+  }
+  for (const spawn of [...neonSpawns.blue, ...neonSpawns.red]) {
+    const player = walk(standing(spawn), neutralInput(), SPEED, false, undefined, map);
+    near(player.x, spawn.x);
+    near(player.y, spawn.y);
+    near(player.h, spawn.h);
+  }
+  near(rayLimit({ x: -20.5, y: 22.15, h: 1.59 }, east, 101.8, map), 101.8);
+});
+
+test('Hardlight Wall reserves pending Phase Step destinations and interrupts newly blocked teleports', () => {
+  const map = 'neon-ward';
+  const room = new Room('PHASE2', 'rift', map);
+  room.add('rift', 'Rift', 'rift');
+  room.add('bulwark', 'Bulwark', 'bulwark');
+  room.start('duel');
+  advance(room, 230);
+  const [rift, bulwark] = room.humans;
+  Object.assign(rift, standing({ x: 12, y: 22.5, h: 0 }));
+  Object.assign(bulwark, standing({ x: 22, y: 22.5, h: 0 }));
+  room.enqueue(rift.id, { ...neutralInput(1), pitch: -.15, shift: true });
+  room.step();
+  const cast = structuredClone(rift);
+  const target = rift.phaseCast.end;
+  Object.assign(bulwark, standing({ ...target, x: target.x - 2.65 }));
+  room.enqueue(bulwark.id, { ...neutralInput(1), ability: true });
+  room.step();
+  assert.equal(room.state().walls.length, 0);
+  assert.equal(bulwark.ability, 0);
+
+  // A wall across the path is allowed, but Rift must not pass through it at arrival.
+  Object.assign(bulwark, standing({ x: 14, y: 22.5, h: 0 }));
+  room.enqueue(bulwark.id, { ...neutralInput(2), ability: true });
+  room.step();
+  const [wall] = room.state().walls;
+  assert.ok(wall);
+  assert.equal(wallOverlapsPlayer(wall, target), false);
+  const predicted = stepControls(cast, neutralInput(), cast.phaseCast.until, [], map, [wall], room.humans);
+  assert.equal(predicted.arrived, undefined);
+  advance(room, cast.phaseCast.until - room.tick);
+  assert.equal(rift.phaseCast, undefined);
+  near(rift.x, cast.x);
+  near(rift.y, cast.y);
+  near(rift.x, predicted.player.x);
+  assert.equal(wallOverlapsPlayer(wall, rift), false);
+
+  // A stale snapshot may already contain a wall over the old target: fail safely.
+  const covering = { ...wall, x: target.x - wall.w / 2 };
+  const blocked = stepControls(cast, neutralInput(), cast.phaseCast.until, [], map, [covering], room.humans);
+  assert.equal(blocked.arrived, undefined);
+  near(blocked.player.x, cast.x);
 });
 
 test('Ghostwire slides low in the movement direction and sends a running, audible decoy', () => {

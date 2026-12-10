@@ -41,6 +41,8 @@ export const streetCover = [
   box(14.6, 35.4, 3.25, 1.6, 1.1, 'metal'), box(36.4, 32.4, 4.4, 2.15, 2.3, 'metal'),
   box(46.1, 29.9, 3.3, 1.45, 2.28, 'metal'), box(63.2, 29.5, 4.5, 1.55, 1.33, 'metal'),
   box(-18, 14, 2.1, 2.5, 2.6, 'metal'), box(74.5, 25.2, 2.5, 1.9, 1.95, 'metal'),
+  // Shield spawn pads while leaving the central avenue and side exits open.
+  ...[-16, 76].flatMap(x => [3.5, 16.5, 23.5].map(y => box(x, y, 1, 3, 2.6, 'metal'))),
 ];
 
 const stairs = (y: number, reverse: boolean) => Array.from({ length: 15 }, (_, index) =>

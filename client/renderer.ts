@@ -25,7 +25,7 @@ const environments = {
   'neon-ward': { horizon: '#2c2349', zenith: '#121932', fog: .016, direction: new T.Vector3(-.43, .75, -.5).normalize(),
     sun: '#b4bfff', sky: '#b6bdf8', ground: '#a369a5', fill: '#b1a3ff', brightness: .49, ambient: .83, bounce: .63 },
 } satisfies Record<MapId, object>;
-type World = { group: T.Group; sky: ReturnType<typeof buildSky>; animate?: (now: number, motion: boolean) => void };
+type World = { group: T.Group; sky: ReturnType<typeof buildSky>; animate?: (now: number, motion: boolean) => void; setQuality?: (quality: number) => void };
 const barrierShape = new T.BoxGeometry();
 const barrierOutline = new T.EdgesGeometry(barrierShape);
 type WallModel = T.Mesh<T.BoxGeometry, T.MeshBasicMaterial>;
@@ -140,6 +140,7 @@ export class Renderer {
     }
     shadow.mapSize.setScalar(profile.shadow);
     this.atmosphere.setQuality(this.quality);
+    this.world.setQuality?.(this.quality);
     this.output.shadowMap.needsUpdate = true;
     this.resize();
   }
@@ -152,16 +153,16 @@ export class Renderer {
     let world = this.worlds.get(map);
     if (!world) {
       const group = new T.Group();
-      let animate: World['animate'];
       if (map === 'greenreach') buildForest(group);
-      if (map === 'neon-ward') animate = buildDistrict(group);
-      world = { group, sky: buildSky(group, environment.horizon, environment.zenith), animate };
+      const district = map === 'neon-ward' ? buildDistrict(group) : undefined;
+      world = { group, sky: buildSky(group, environment.horizon, environment.zenith), ...district };
       this.worlds.set(map, world);
       this.scene.add(group);
     }
     this.world.group.visible = false;
     this.world = world;
     this.world.group.visible = true;
+    this.world.setQuality?.(this.quality);
     this.map = map;
     (this.scene.background as T.Color).set(environment.horizon);
     this.sun.position.copy(this.sun.target.position).addScaledVector(environment.direction, 100);

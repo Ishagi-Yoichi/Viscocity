@@ -219,6 +219,7 @@ export function buildDistrict(scene: T.Group) {
     box(x, 5.56, y, .66, .067, .19, tone, true);
     box(x, .28, y, .25, .29, .25, '#596079');
   });
+  const lamps: T.PointLight[] = [];
   for (const [x, h, y, shade, intensity, range] of [
     [19.7, 3.85, 17.3, pink, 53, 15], [26.35, 2.3, 22.4, cyan, 69, 14], [34, 2.25, 25.7, cyan, 55, 13],
     [43.2, 3.8, 34.75, amber, 48, 14], [14, 3.6, 36.8, pink, 42, 11], [61, 2.7, 19.7, pink, 46, 15],
@@ -226,6 +227,7 @@ export function buildDistrict(scene: T.Group) {
   ] as const) {
     const light = new T.PointLight(shade, intensity, range, 2);
     light.position.set(x, h, y);
+    lamps.push(light);
     scene.add(light);
   }
 
@@ -268,9 +270,17 @@ export function buildDistrict(scene: T.Group) {
   sparks.frustumCulled = false;
   scene.add(sparkLight, tip, sparks);
   const scatter = Array.from({ length: positions.count }, () => [roll() - .5, .35 + roll(), roll() - .5]);
-  return (now: number, motion: boolean) => {
+  let quality = 1;
+  const setQuality = (next: number) => {
+    quality = next;
+    lamps.forEach((lamp, index) => { lamp.visible = quality > 1 || (quality === 1 && index % 2 === 1); });
+    sparkLight.visible = quality > 1;
+    if (!quality) sparks.visible = false;
+  };
+  setQuality(quality);
+  const animate = (now: number, motion: boolean) => {
     const age = ((now + 620) % 2450) / 1000;
-    sparks.visible = motion && age < .27;
+    sparks.visible = quality > 0 && motion && age < .27;
     const pulse = sparks.visible ? Math.max(0, 1 - age * 3.8) : .08;
     tip.scale.setScalar(.15 + pulse * .32);
     sparkLight.intensity = pulse * 5;
@@ -279,4 +289,5 @@ export function buildDistrict(scene: T.Group) {
       origin.y + age * (h - age * 10), origin.z + age * y * 6.5);
     positions.needsUpdate = true;
   };
+  return { animate, setQuality };
 }

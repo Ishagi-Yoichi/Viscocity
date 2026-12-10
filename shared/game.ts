@@ -481,7 +481,8 @@ function deployWall(player: Fighter, tick: number, map: MapId, walls: readonly H
     && wall.y < box.y + box.d && wall.y + wall.d > box.y && wall.h + .03 < box.h + box.height && wall.h + wall.height > box.h;
   if (maps[map].blocks.some(overlaps) || walls.some(overlaps)) return;
   for (const other of occupants) {
-    if (other.hp && other.id !== player.id && wallOverlapsPlayer(wall, other)) return;
+    if (!other.hp || other.id === player.id) continue;
+    if (wallOverlapsPlayer(wall, other) || (other.phaseCast && wallOverlapsPlayer(wall, other.phaseCast.end))) return;
   }
   return wall;
 }
@@ -555,8 +556,17 @@ export function stepControls(state: Fighter, input: Input, tick: number, fields:
   Object.assign(player, walk(player, motion, speed, overdrive, pull, map, walls, maneuver));
   if (phase && phase.until <= tick) {
     const end = phase.end;
-    arrived = { ...phase, from: { x: player.x, y: player.y, h: player.h }, end };
-    Object.assign(player, standing(end), { phaseCast: undefined });
+    const from = { x: player.x, y: player.y, h: player.h };
+    const path = { ...from, h: Math.max(from.h, end.h) };
+    const length = Math.hypot(end.x - from.x, end.y - from.y);
+    const direction = heading(Math.atan2(end.y - from.y, end.x - from.x));
+    const clear = !walls.some(wall => wallOverlapsPlayer(wall, end))
+      && distance(path, landing(path, direction, length, true, map, walls)) >= length - .021;
+    if (clear) {
+      arrived = { ...phase, from, end };
+      Object.assign(player, standing(end));
+    }
+    player.phaseCast = undefined;
   }
   if (!phase && input.shift && player.hero === 'rift' && player.shift <= tick) {
     const from = { x: player.x, y: player.y, h: player.h };
